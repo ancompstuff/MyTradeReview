@@ -2,12 +2,45 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_pdf import PdfPages
 
 from charting import create_trade_figure
+
+
+def _format_pdf_times(fig):
+    fig.subplots_adjust(bottom=0.09)
+    for axis in fig.axes:
+        if not axis.axison:
+            for text in axis.texts:
+                text.set_transform(fig.transFigure)
+                text.set_position((0.07, 0.02))
+    canvas = FigureCanvasAgg(fig)
+    canvas.draw()
+    for axis in fig.axes:
+        labels = axis.get_xticklabels()
+        if not labels or not all(re.fullmatch(r"\d{2}:\d{2}(?::\d{2})?", label.get_text()) for label in labels):
+            continue
+        axis.tick_params(axis="x", labelrotation=45)
+        for label in labels:
+            label.set_horizontalalignment("right")
+            label.set_rotation_mode("anchor")
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        positions = axis.get_xticks()
+        keep = []
+        right_edge = float("-inf")
+        for position, label in zip(positions, axis.get_xticklabels()):
+            bbox = label.get_window_extent(renderer)
+            if bbox.x0 >= right_edge + 2:
+                keep.append((position, label.get_text()))
+                right_edge = bbox.x1
+        axis.set_xticks([position for position, _ in keep],
+                        [text for _, text in keep], rotation=45, ha="right", rotation_mode="anchor")
 
 
 def generate_trade_pdfs(
@@ -66,6 +99,7 @@ def generate_trade_pdfs(
 
                 try:
                     fig = create_trade_figure(market, trade)
+                    _format_pdf_times(fig)
                     pdf.savefig(fig)
                     plt.close(fig)
                     pages_written += 1
@@ -131,6 +165,7 @@ def generate_daily_trade_pdf(
         if overview_market is not None:
             try:
                 fig = create_day_figure(overview_market, day_trades, session_date)
+                _format_pdf_times(fig)
                 pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
                 plt.close(fig)
                 pages_written += 1
@@ -180,6 +215,7 @@ def generate_daily_trade_pdf(
                 else:
                     fig = create_trade_figure(market, trade)
 
+                _format_pdf_times(fig)
                 pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
                 plt.close(fig)
                 pages_written += 1

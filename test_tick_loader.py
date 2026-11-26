@@ -10,9 +10,9 @@ import pandas as pd
 
 import config
 import tick_loader
-from charting import create_day_figure, create_trade_figure
+from charting import create_day_figure, create_scalp_figure, create_trade_figure
 from data_loader import ALL_OPS_COLUMNS, add_market_indicators, load_trades
-from pdf_export import generate_daily_trade_pdf
+from pdf_export import _format_pdf_times, generate_daily_trade_pdf
 from reviews import load_reviews, merge_reviews
 from test_trade_sources import order
 
@@ -62,12 +62,36 @@ class TickDateTests(unittest.TestCase):
                 trades = merge_reviews(load_trades(trades_file), load_reviews(root / "reviews.csv"))
                 trade = trades.iloc[0]
                 self.assertEqual(trade.Date, pd.Timestamp("2026-11-24").date())
-                for fig in (create_day_figure(market, trades, trade.Date),
-                            create_trade_figure(market, trade)):
-                    plt.close(fig)
-                scalp_bars, _, _ = tick_loader.prepare_scalp_bars(parquet, trade, 5.0)
+                scalp_bars, view_start, view_end = tick_loader.prepare_scalp_bars(parquet, trade, 5.0)
                 self.assertGreater(scalp_bars["Ticks"].sum(), 0)
-                result, problems = generate_daily_trade_pdf(trades, {"WIN": market}, root / "review.pdf")
+                figures = (
+                    create_day_figure(market, trades, trade.Date),
+                    create_trade_figure(market, trade),
+                    create_scalp_figure(trade, scalp_bars, view_start, view_end, 5.0),
+                )
+                for fig in figures:
+                    _format_pdf_times(fig)
+                    fig.canvas.draw()
+                    renderer = fig.canvas.get_renderer()
+                    labels = [
+                        label for axis in fig.axes for label in axis.get_xticklabels()
+                        if ":" in label.get_text()
+                    ]
+                    self.assertGreater(len(labels), 1)
+                    self.assertTrue(all(label.get_rotation() == 45 for label in labels))
+                    boxes = [label.get_window_extent(renderer) for label in labels]
+                    self.assertTrue(all(not first.overlaps(second) for first, second in zip(boxes, boxes[1:])))
+                    for axis in fig.axes:
+                        if not axis.axison:
+                            for text in axis.texts:
+                                self.assertTrue(
+                                    all(not box.overlaps(text.get_window_extent(renderer)) for box in boxes),
+                                    f"Tick labels overlap summary: {text.get_text()}",
+                                )
+                    plt.close(fig)
+                result, problems = generate_daily_trade_pdf(
+                    trades, {"WIN": market}, root / "review.pdf", tick_parquet=parquet
+                )
                 self.assertTrue(result.is_file())
                 self.assertEqual(problems, [])
 
