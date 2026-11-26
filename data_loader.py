@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import warnings
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -24,6 +25,13 @@ ALL_OPS_COLUMNS = [
     "Corretora", "Conta", "Titular", "ClOrdID", "Ativo", "Lado", "Status",
     "Criacao", "UltimaAtualizacao", "Preco", "PrecoStop", "Qtd", "PrecoMedio", "QtdExecutada"
 ]
+
+TRADE_SOURCES = {"REPLAY": "Replay", "NELO": "Simulator", "NLGC": "Real"}
+
+
+def _trade_source(order_id: str) -> str:
+    prefix, separator, _ = order_id.partition(".")
+    return TRADE_SOURCES.get(prefix.upper(), "Unknown") if separator else "Unknown"
 
 
 def _read_csv_flexible(path: Path, **kwargs) -> pd.DataFrame:
@@ -134,6 +142,8 @@ def format_gap(seconds) -> str:
 def _finalize_trades_df(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
+    if "Source" not in df.columns:
+        df["Source"] = "Basic export"
     if "PositionId" not in df.columns:
         df["PositionId"] = pd.NA
     if "PositionQty" not in df.columns:
@@ -171,11 +181,12 @@ def _finalize_trades_df(df: pd.DataFrame) -> pd.DataFrame:
     df["PositionId"] = df["_pos_key"]
     df = df.drop(columns=["_pos_key"])
 
-    df["TradeNoDay"] = df.groupby("Date").cumcount() + 1
-    df["TradesDay"] = df.groupby("Date")["trade_id"].transform("count")
-    df["DayPLBefore"] = df.groupby("Date")["PL"].cumsum() - df["PL"]
-    df["DayPLAfter"] = df.groupby("Date")["PL"].cumsum()
-    prev_exit = df.groupby("Date")["ExitDT"].shift(1)
+    days = df.groupby(["Source", "Date"])
+    df["TradeNoDay"] = days.cumcount() + 1
+    df["TradesDay"] = days["trade_id"].transform("count")
+    df["DayPLBefore"] = days["PL"].cumsum() - df["PL"]
+    df["DayPLAfter"] = days["PL"].cumsum()
+    prev_exit = days["ExitDT"].shift(1)
     df["GapPrevSec"] = (df["EntryDT"] - prev_exit).dt.total_seconds()
     df["GapPrev"] = df["GapPrevSec"].map(format_gap)
 
@@ -241,6 +252,8 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
 
     # 1) Build orders (parent Executada + child Trade fills)
     orders = []
+    replay_missing_fills = 0
+    unknown_orders = 0
     i, n = 0, len(raw)
     while i < n:
         row = raw.iloc[i]
@@ -248,6 +261,9 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
         if "xecut" in status and row["Ativo"]:
             ativo = row["Ativo"]
             lado = row["Lado"].upper()
+            source = _trade_source(row["ClOrdID"])
+            if source == "Unknown":
+                unknown_orders += 1
             parent_dt = _parse_dt(row["UltimaAtualizacao"])
             if pd.isna(parent_dt):
                 parent_dt = _parse_dt(row["Criacao"])
@@ -255,21 +271,29 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
             parent_q = _qty(row["QtdExecutada"], default=_qty(row["Qtd"]))
 
             fills = []
+            invalid_replay_fill = False
             j = i + 1
             while j < n and raw.iloc[j]["Status"] == "Trade":
                 tr = raw.iloc[j]
                 tdt = _parse_dt(tr["Criacao"])
                 if pd.isna(tdt):
-                    tdt = parent_dt
+                    if source == "Replay":
+                        invalid_replay_fill = True
+                    else:
+                        tdt = parent_dt
                 tpx = br_number(tr["PrecoMedio"])
                 if pd.isna(tpx):
                     tpx = parent_px
+                if source == "Replay" and pd.isna(tpx):
+                    invalid_replay_fill = True
                 tq = _qty(tr["QtdExecutada"], default=1)
                 if pd.notna(tdt) and pd.notna(tpx):
                     fills.extend([(tdt, float(tpx))] * tq)
                 j += 1
 
-            if not fills and pd.notna(parent_dt) and pd.notna(parent_px):
+            if source == "Replay" and (not fills or invalid_replay_fill):
+                replay_missing_fills += 1
+            elif not fills and pd.notna(parent_dt) and pd.notna(parent_px):
                 fills = [(parent_dt, float(parent_px))] * parent_q
 
             if fills and lado in ("C", "V"):
@@ -279,6 +303,7 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
                     "ativo": ativo,
                     "root": _root_from_ativo(ativo),
                     "lado": lado,
+                    "source": source,
                     "fills": fills,
                     "first_dt": fills[0][0],
                 })
@@ -286,22 +311,43 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
         else:
             i += 1
 
+    import_warnings = []
+    if replay_missing_fills:
+        import_warnings.append(
+            f"Replay history excluded: {replay_missing_fills} executed order(s) have no usable "
+            "Trade fill time or price. Export the orders with their Trade rows to review the replay."
+        )
+        orders = [order for order in orders if order["source"] != "Replay"]
+    if unknown_orders:
+        import_warnings.append(
+            f"{unknown_orders} executed order(s) have an unknown ClOrdID prefix and were excluded: "
+            "their source cannot be identified safely."
+        )
+        orders = [order for order in orders if order["source"] != "Unknown"]
     if not orders:
-        raise ValueError("No executed orders found in the all-operations file.")
+        raise ValueError("\n\n".join(import_warnings) or "No executed orders found in the all-operations file.")
+    if any(order["source"] == "Replay" for order in orders):
+        import_warnings.append(
+            "Replay order IDs do not identify separate replay sessions. "
+            "Use an export containing only one replay run per instrument; mixed runs cannot be matched reliably."
+        )
+    for message in import_warnings:
+        warnings.warn(message, UserWarning)
     orders.sort(key=lambda o: (o["first_dt"], o["id"]))
 
-    # 2) FIFO matching PER EXACT CONTRACT (Ativo)
+    # 2) FIFO matching per source and exact contract
     long_lots = defaultdict(deque)     # opened by C, closed by V
     short_lots = defaultdict(deque)    # opened by V, closed by C
     rows = []
 
     for o in orders:
         ativo, root = o["ativo"], o["root"]
+        key = (o["source"], ativo)
         if o["lado"] == "C":
-            closing, opening = short_lots[ativo], long_lots[ativo]
+            closing, opening = short_lots[key], long_lots[key]
             closed_side, closed_lado = "SHORT", "V"
         else:
-            closing, opening = long_lots[ativo], short_lots[ativo]
+            closing, opening = long_lots[key], short_lots[key]
             closed_side, closed_lado = "LONG", "C"
 
         opening_fills = []
@@ -310,6 +356,7 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
                 lot = closing[0]
                 rows.append({
                     "Ativo": ativo,
+                    "Source": o["source"],
                     "Root": root,
                     "Lado": closed_lado,
                     "Side": closed_side,
@@ -338,7 +385,7 @@ def _load_trades_all_operations(path: Path) -> pd.DataFrame:
             })
 
     if not rows:
-        raise ValueError("No closed trades matched in all-operations file.")
+        raise ValueError("\n\n".join(import_warnings + ["No closed trades matched in all-operations file."]))
     return _finalize_trades_df(pd.DataFrame(rows))
 
 

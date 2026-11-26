@@ -115,6 +115,7 @@ def generate_daily_trade_pdf(
     output.parent.mkdir(parents=True, exist_ok=True)
     day_trades = day_trades.copy().sort_values("EntryDT").reset_index(drop=True)
     session_date = pd.Timestamp(day_trades["EntryDT"].iloc[0]).date()
+    source = str(day_trades["Source"].iloc[0]) if "Source" in day_trades.columns else ""
     problems: list[str] = []
     pages_written = 0
 
@@ -122,7 +123,7 @@ def generate_daily_trade_pdf(
         status_callback("Creating daily overview page...")
 
     with PdfPages(output) as pdf:
-        pdf.infodict()["Title"] = f"Daily Trade Review - {session_date:%d/%m/%Y}"
+        pdf.infodict()["Title"] = f"Daily Trade Review - {source} - {session_date:%d/%m/%Y}"
         pdf.infodict()["Author"] = "MyTradeReview"
 
         roots = day_trades["Root"].dropna().unique().tolist()
@@ -141,7 +142,7 @@ def generate_daily_trade_pdf(
         if status_callback:
             status_callback("Creating statistics page...")
         try:
-            fig = create_stats_figure(day_trades, f"Daily statistics - {session_date:%d/%m/%Y}")
+            fig = create_stats_figure(day_trades, f"Daily statistics - {source} - {session_date:%d/%m/%Y}")
             pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
             plt.close(fig)
             pages_written += 1

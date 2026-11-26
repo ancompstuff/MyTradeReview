@@ -72,6 +72,14 @@ class TradeReviewApp(tk.Tk):
         filters = ttk.Frame(self, padding=(8, 2, 8, 8))
         filters.pack(fill=tk.X)
 
+        ttk.Label(filters, text="Trade source:").pack(side=tk.LEFT)
+        self.trade_source_var = tk.StringVar(value="")
+        self.trade_source_combo = ttk.Combobox(
+            filters, textvariable=self.trade_source_var, values=[], width=12, state="readonly"
+        )
+        self.trade_source_combo.pack(side=tk.LEFT, padx=(4, 14))
+        self.trade_source_combo.bind("<<ComboboxSelected>>", self.on_trade_source_change)
+
         ttk.Label(filters, text="Instrument:").pack(side=tk.LEFT)
         self.instrument_var = tk.StringVar(value="All")
         self.instrument_combo = ttk.Combobox(filters, textvariable=self.instrument_var, values=["All"], width=12, state="readonly")
@@ -200,36 +208,62 @@ class TradeReviewApp(tk.Tk):
             self.status_var.set("Reading trades...")
             self.update_idletasks()
 
-            trades, markets = load_all(
-                trades_file=trades_file,
-                market_choice=market_choice,
-                market_file=None if source == "tick" else data_file,
-                fast_ma=config.MA_FAST,
-                slow_ma=config.MA_SLOW,
-                market_df=market_df,
-            )
+            with warnings.catch_warnings(record=True) as import_warnings:
+                warnings.simplefilter("always", UserWarning)
+                trades, markets = load_all(
+                    trades_file=trades_file,
+                    market_choice=market_choice,
+                    market_file=None if source == "tick" else data_file,
+                    fast_ma=config.MA_FAST,
+                    slow_ma=config.MA_SLOW,
+                    market_df=market_df,
+                )
 
             self.markets = markets
             self.reviews = load_reviews(self.reviews_file)
             self.trades = merge_reviews(trades, self.reviews)
 
+            sources = sorted(self.trades["Source"].unique().tolist())
+            self.trade_source_combo.configure(values=sources)
+            if self.trade_source_var.get() not in sources:
+                self.trade_source_var.set(sources[0])
             self._refresh_instrument_filter_values()
-            self.apply_filters()
-            self.update_summary()
+            self.on_trade_source_change()
 
             root = next(iter(markets.keys()))
             n_positions = self.trades["PositionId"].nunique() if "PositionId" in self.trades.columns else len(self.trades)
             self.status_var.set(
-                f"Loaded {len(self.trades)} legs ({n_positions} entries) | {market_choice} bars: {len(markets[root]):,} | "
-                f"Source: {'Tick CSV' if source == 'tick' else '1-minute CSV'}"
+                f"Loaded {len(self.trades)} legs ({n_positions} entries) across {len(sources)} trade source(s) | "
+                f"{market_choice} bars: {len(markets[root]):,} | "
+                f"Market data: {'Tick CSV' if source == 'tick' else '1-minute CSV'}"
             )
+            if import_warnings:
+                messagebox.showwarning(
+                    "Trade import warnings",
+                    "\n\n".join(str(w.message) for w in import_warnings),
+                    parent=self,
+                )
         except Exception as exc:
             self.tick_parquet = None
             messagebox.showerror("Could not load files", str(exc))
             self.status_var.set("Load failed.")
 
+    def _source_trades(self):
+        if self.trades.empty:
+            return self.trades.copy()
+        return self.trades[self.trades["Source"] == self.trade_source_var.get()].copy()
+
+    def on_trade_source_change(self, _event=None):
+        self.selected_trade_id = None
+        self.grade_var.set("Unreviewed")
+        self.setup_var.set("")
+        self.tag_var.set("")
+        self.notes.delete("1.0", tk.END)
+        self.apply_filters()
+        self.update_summary()
+
     def update_summary(self):
-        df = self.trades
+        df = self._source_trades()
         if df.empty:
             self.summary_var.set("No trades loaded")
             return
@@ -241,7 +275,7 @@ class TradeReviewApp(tk.Tk):
         gross_loss = -df.loc[df.PL < 0, "PL"].sum()
         pf = gross_win / gross_loss if gross_loss > 0 else float("nan")
         self.summary_var.set(
-            f"{len(df)} trades | Net R$ {df.PL.sum():.2f} | Win rate {wins/len(df):.1%} | "
+            f"{self.trade_source_var.get()} | {len(df)} trades | Net R$ {df.PL.sum():.2f} | Win rate {wins/len(df):.1%} | "
             f"Avg win R$ {avg_win:.2f} | Avg loss R$ {avg_loss:.2f} | PF {pf:.2f} | {df.Date.nunique()} trading days"
         )
 
@@ -250,7 +284,7 @@ class TradeReviewApp(tk.Tk):
             self.view_df = self.trades.copy()
             self.populate_tree()
             return
-        df = self.trades.copy()
+        df = self._source_trades()
         if self.instrument_var.get() != "All":
             df = df[df.Root == self.instrument_var.get()]
         if self.outcome_var.get() != "All":
@@ -328,7 +362,8 @@ class TradeReviewApp(tk.Tk):
         pid = trade.get("PositionId")
         if pd.isna(pid):
             return self.trades[self.trades.trade_id == trade.trade_id].copy()
-        same = self.trades[self.trades["PositionId"] == pid].copy()
+        same = self._source_trades()
+        same = same[same["PositionId"] == pid].copy()
         return same.sort_values("ExitDT").reset_index(drop=True)
 
     def _chart_trade_ids_in_current_order(self):
@@ -421,9 +456,10 @@ class TradeReviewApp(tk.Tk):
         )
 
     def _day_values(self):
-        if self.trades.empty:
+        df = self._source_trades()
+        if df.empty:
             return []
-        return [d.strftime("%d/%m/%Y") for d in sorted(self.trades["Date"].unique())]
+        return [d.strftime("%d/%m/%Y") for d in sorted(df["Date"].unique())]
 
     def _refresh_day_values(self):
         values = self._day_values()
@@ -441,7 +477,7 @@ class TradeReviewApp(tk.Tk):
             return
 
         session_date = datetime.strptime(day_text, "%d/%m/%Y").date()
-        default_name = f"{session_date:%Y-%m-%d} - Daily Review.pdf"
+        default_name = f"{session_date:%Y-%m-%d} - {self.trade_source_var.get()} Daily Review.pdf"
         from file_picker import _load_last, _save_last
         last = _load_last()
         last_pdf_dir = last.get("pdf_output_dir", str(config.OUTPUT_DIR))
@@ -458,7 +494,8 @@ class TradeReviewApp(tk.Tk):
         chosen_dir = str(Path(pdf_path).resolve().parent)
         _save_last({**last, "pdf_output_dir": chosen_dir})
 
-        day_trades = self.trades[self.trades["Date"] == session_date].copy()
+        source_trades = self._source_trades()
+        day_trades = source_trades[source_trades["Date"] == session_date].copy()
         if day_trades.empty:
             messagebox.showinfo("No trades", f"No trades on {day_text}.")
             return
@@ -564,11 +601,12 @@ class TradeReviewApp(tk.Tk):
         self.tree.heading(col, command=lambda: self.sort_tree(col, not reverse))
 
     def show_stats(self):
-        if self.trades.empty:
+        df = self._source_trades()
+        if df.empty:
             return
-        report = make_stats_report(self.trades)
+        report = make_stats_report(df)
         win = tk.Toplevel(self)
-        win.title("Trade statistics")
+        win.title(f"Trade statistics - {self.trade_source_var.get()}")
         win.geometry("1050x780")
         text = tk.Text(win, wrap="none", font=("Consolas", 10))
         y = ttk.Scrollbar(win, orient=tk.VERTICAL, command=text.yview)

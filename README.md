@@ -26,6 +26,27 @@ The main window reads the Profit operations export and shows all completed trade
 
 You can filter by instrument, result and review status.
 
+For an all-operations export, the **Trade source** selector chooses one history at
+a time: Replay (`REPLAY.` order IDs), Simulator (`NELO.`), or Real (`NLGC.`).
+The table, daily P/L, charts, statistics, and daily PDF use the selected source;
+orders are matched only against orders from the same source and exact contract.
+The basic trade export does not identify a source and is shown as `Basic export`.
+Unknown order ID prefixes are reported and excluded rather than matched to a
+possibly unrelated history.
+
+The importer uses the `Criação` timestamp of each child `Trade` fill when it is
+available. Replay orders without a usable fill timestamp or price cause the entire
+replay history in that file to be excluded, because order creation and last update
+are not reliable execution times in a replay. Export the orders with their `Trade`
+rows to review them. For other sources, the existing order timestamp fallback
+is retained when fill rows are unavailable.
+
+`REPLAY.` does not identify an individual run. Export only one replay run per
+instrument at a time; the program cannot reliably separate multiple runs of the
+same instrument. Existing saved reviews remain linked when their trade IDs remain
+unchanged; trades that were previously matched across sources will have different
+identities and should be reviewed again.
+
 Single-click a row to select/review it. Double-click a row to open its chart.
 
 ### Trade chart
