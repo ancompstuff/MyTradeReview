@@ -195,6 +195,10 @@ The market files are 1-minute exports from Profit and must cover the dates of th
 
 The program reads the trade timestamps and automatically extracts only the relevant section of WIN or WDO data needed for each chart.
 
+Scalper Pro tick CSVs can also be selected as market data. Tick dates may use
+either `dd/mm/yy` or `dd/mm/yyyy`. The first load builds a cached Parquet file;
+existing caches are rebuilt once after the date parsing update.
+
 ## Updating the data later
 
 The project is intended to be reused continuously.

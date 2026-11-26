@@ -1,0 +1,76 @@
+import csv
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import matplotlib.pyplot as plt
+import pandas as pd
+
+import config
+import tick_loader
+from charting import create_day_figure, create_trade_figure
+from data_loader import ALL_OPS_COLUMNS, add_market_indicators, load_trades
+from pdf_export import generate_daily_trade_pdf
+from reviews import load_reviews, merge_reviews
+from test_trade_sources import order
+
+
+class TickDateTests(unittest.TestCase):
+    def test_tick_year_formats_rebuild_cache_and_support_review_charts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick_file = root / "ticks.csv"
+            tick_file.write_text(
+                "Ativo;Data;Hora;Comprador;Preço;Quantidade;Vendedor;Tipo\n"
+                "WINFUT;24/11/26;09:00:10;Buyer;165285;5;Seller;Comprador\n"
+                "WINFUT;24/11/26;09:01:10;Buyer;165290;2;Seller;Vendedor\n"
+                "WINFUT;25/11/2026;09:00:00;Buyer;165300;1;Seller;Comprador\n",
+                encoding="latin-1",
+            )
+            trades_file = root / "trades.csv"
+            with trades_file.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle, delimiter=";")
+                writer.writerow(ALL_OPS_COLUMNS)
+                for rows in (
+                    order("NELO.1", "C", "24/11/2026 09:00:00", "24/11/2026 09:00:10",
+                          "165.285,00", "24/11/2026 09:00:10"),
+                    order("NELO.2", "V", "24/11/2026 09:01:00", "24/11/2026 09:01:10",
+                          "165.290,00", "24/11/2026 09:01:10"),
+                ):
+                    writer.writerows(rows)
+
+            cache = root / "cache"
+            cache.mkdir()
+            st = tick_file.stat()
+            old_key = f"{tick_file.resolve()}|{st.st_size}|{int(st.st_mtime)}"
+            old_hash = hashlib.sha1(old_key.encode("utf-8")).hexdigest()[:12]
+            old_cache = cache / f"{tick_file.stem}_{old_hash}.parquet"
+            old_cache.write_bytes(b"old cached data")
+            with patch.object(config, "TICK_CACHE_DIR", cache):
+                parquet = tick_loader.ensure_parquet(tick_file)
+                self.assertNotEqual(parquet, old_cache)
+                self.assertEqual(tick_loader.ensure_parquet(tick_file), parquet)
+                bars = tick_loader.minute_bars(parquet)
+                self.assertEqual(
+                    bars["DateTime"].tolist(),
+                    [pd.Timestamp("2026-11-24 09:00:00"), pd.Timestamp("2026-11-24 09:01:00"),
+                     pd.Timestamp("2026-11-25 09:00:00")],
+                )
+                market = add_market_indicators(bars)
+                trades = merge_reviews(load_trades(trades_file), load_reviews(root / "reviews.csv"))
+                trade = trades.iloc[0]
+                self.assertEqual(trade.Date, pd.Timestamp("2026-11-24").date())
+                for fig in (create_day_figure(market, trades, trade.Date),
+                            create_trade_figure(market, trade)):
+                    plt.close(fig)
+                scalp_bars, _, _ = tick_loader.prepare_scalp_bars(parquet, trade, 5.0)
+                self.assertGreater(scalp_bars["Ticks"].sum(), 0)
+                result, problems = generate_daily_trade_pdf(trades, {"WIN": market}, root / "review.pdf")
+                self.assertTrue(result.is_file())
+                self.assertEqual(problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

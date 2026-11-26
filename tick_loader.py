@@ -11,6 +11,8 @@ import pandas as pd
 
 import config
 
+TICK_CACHE_VERSION = 2
+
 
 def _q(path: Path) -> str:
     return str(path).replace("\\", "/").replace("'", "''")
@@ -18,7 +20,7 @@ def _q(path: Path) -> str:
 
 def _cache_path(csv_path: Path) -> Path:
     st = csv_path.stat()
-    key = f"{csv_path.resolve()}|{st.st_size}|{int(st.st_mtime)}"
+    key = f"{TICK_CACHE_VERSION}|{csv_path.resolve()}|{st.st_size}|{int(st.st_mtime)}"
     h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
     return config.TICK_CACHE_DIR / f"{csv_path.stem}_{h}.parquet"
 
@@ -40,7 +42,8 @@ def ensure_parquet(csv_path: Path) -> Path:
                 SELECT asset, ts, buyer, seller, price, qty, aggressor, seq
                 FROM (
                     SELECT asset,
-                           try_strptime(d || ' ' || t, '%d/%m/%Y %H:%M:%S') AS ts,
+                           try_strptime(trim(d) || ' ' || trim(t),
+                               ['%d/%m/%y %H:%M:%S', '%d/%m/%Y %H:%M:%S']) AS ts,
                            buyer, seller,
                            try_cast(replace(replace(trim(price_txt), '.', ''), ',', '.') AS DOUBLE) AS price,
                            try_cast(trim(qty_txt) AS INTEGER) AS qty,
