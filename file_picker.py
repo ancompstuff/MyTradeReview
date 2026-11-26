@@ -18,10 +18,8 @@ def _load_last() -> dict:
 
 
 def _save_last(data: dict) -> None:
-    try:
-        config.SETTINGS_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
+    settings = {**_load_last(), **data}
+    config.SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def ask_for_files(parent):
@@ -145,11 +143,16 @@ def ask_for_files(parent):
         if reviews_file.suffix.lower() != ".csv":
             messagebox.showerror("Invalid reviews file", "Trade reviews file must end with .csv", parent=top)
             return
-        _save_last({
-            "trades_file": str(trades), "market_choice": market_var.get(), "source": source,
-            "market_file": minute_var.get(), "tick_file": tick_var.get(),
-            "reviews_file": str(reviews_file),
-        })
+        try:
+            _save_last({
+                "trades_file": str(trades), "market_choice": market_var.get(), "source": source,
+                "market_file": minute_var.get(), "tick_file": tick_var.get(),
+                "reviews_file": str(reviews_file),
+            })
+        except OSError as exc:
+            messagebox.showwarning(
+                "Could not save settings", f"The selected files will not be remembered:\n{exc}", parent=top
+            )
         result["value"] = (trades, market_var.get(), data, source, reviews_file)
         top.destroy()
 

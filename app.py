@@ -492,7 +492,12 @@ class TradeReviewApp(tk.Tk):
         if not pdf_path:
             return
         chosen_dir = str(Path(pdf_path).resolve().parent)
-        _save_last({**last, "pdf_output_dir": chosen_dir})
+        try:
+            _save_last({"pdf_output_dir": chosen_dir})
+        except OSError as exc:
+            messagebox.showwarning(
+                "Could not save settings", f"The PDF folder will not be remembered:\n{exc}", parent=self
+            )
 
         source_trades = self._source_trades()
         day_trades = source_trades[source_trades["Date"] == session_date].copy()
