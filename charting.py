@@ -63,6 +63,18 @@ def _rsi(series: pd.Series, period: int = RSI_PERIOD) -> pd.Series:
     return rsi.bfill()
 
 
+def _day_trade_label(ax, number, pl, entry_x, entry_price, color):
+    ax.annotate(
+        f"#{number}  {pl:+.0f}", xy=(entry_x, entry_price),
+        xytext=(entry_x, 0.73 + ((number - 1) % 3) * 0.08),
+        textcoords=blended_transform_factory(ax.transData, ax.transAxes),
+        ha="center", va="bottom", fontsize=7.5, color=color, fontweight="bold",
+        bbox=dict(boxstyle="round,pad=0.12", fc="white", ec=color, alpha=0.95),
+        arrowprops=dict(arrowstyle="-", lw=0.6, color=color),
+        zorder=7,
+    )
+
+
 def get_trade_window(market: pd.DataFrame, trade: pd.Series):
     session_date = trade["EntryDT"].date()
     day = market[market["SessionDate"] == session_date].copy().reset_index(drop=True)
@@ -442,7 +454,7 @@ def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
     visible_low = float(window["Low"].min())
     visible_high = float(window["High"].max())
     visible_span = max(visible_high - visible_low, 1.0)
-    ax.set_ylim(visible_low - visible_span * 0.05, visible_high + visible_span * 0.15)
+    ax.set_ylim(visible_low - visible_span * 0.30, visible_high + visible_span * 0.15)
 
     result_word = "WIN" if trade["PL"] > 0 else "LOSS" if trade["PL"] < 0 else "FLAT"
     fig.suptitle(
@@ -480,14 +492,16 @@ def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
         f"Realized move: {_price_fmt(root, metrics['realized'])} pts     "
         f"MFE: {_price_fmt(root, metrics['mfe'])} pts     "
         f"MAE: {_price_fmt(root, metrics['mae'])} pts     "
+        f"Capture of MFE: {capture_text}\n"
         f"MA9: {_price_fmt(root, metrics['ma9'])}     "
         f"MA20: {_price_fmt(root, metrics['ma20'])}     "
         f"MA80: {_price_fmt(root, metrics['ma80'])}     "
-        f"VWAP: {_price_fmt(root, metrics['vwap'])}     "
-        f"Capture of MFE: {capture_text}"
+        f"VWAP: {_price_fmt(root, metrics['vwap'])}"
     )
-    axi.text(0.01, 0.55, info_line, va="center", ha="left", fontsize=9.2,
-             family="sans-serif", transform=axi.transAxes)
+    ax.text(0.01, 0.02, info_line, va="bottom", ha="left", fontsize=8,
+            family="sans-serif", transform=ax.transAxes,
+            bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#d1d5db", alpha=0.95),
+            zorder=10)
 
     fig.subplots_adjust(left=0.07, right=0.985, top=0.955, bottom=0.055, hspace=0.10)
 
@@ -615,11 +629,7 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
                    color=color, edgecolor="black", linewidth=0.5, zorder=6)
         ax.scatter([xx], [trade["ExitPrice"]], s=55, marker="X",
                    color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
-        offset = 12 if long_trade else -14
-        ax.annotate(f"#{k + 1}  {pl:+.0f}", xy=(ex, trade["EntryPrice"]),
-                    xytext=(0, offset), textcoords="offset points", ha="center",
-                    va="bottom" if long_trade else "top", fontsize=7.5, color=color,
-                    fontweight="bold", bbox=dict(boxstyle="round,pad=0.12", fc="white", ec=color, alpha=0.85), zorder=7)
+        _day_trade_label(ax, k + 1, pl, ex, trade["EntryPrice"], color)
         cum += pl
         cum_x.append(xx)
         cum_y.append(cum)
@@ -627,7 +637,7 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
     low = float(day["Low"].min())
     high = float(day["High"].max())
     pad = max(high - low, 1.0) * 0.05
-    ax.set_ylim(low - pad, high + pad)
+    ax.set_ylim(low - pad, high + max(high - low, 1.0) * 0.65)
     ax.set_ylabel("Price")
     ax.legend(loc="upper left", fontsize=8, ncol=4, framealpha=0.9)
 
@@ -782,13 +792,7 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
                    color=color, edgecolor="black", linewidth=0.5, zorder=6)
         ax.scatter([xx], [t["ExitPrice"]], s=55, marker="X",
                    color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
-        offset = 12 if long_trade else -14
-        ax.annotate(f"#{k + 1}  {pl:+.0f}", xy=(ex, t["EntryPrice"]),
-                    xytext=(0, offset), textcoords="offset points",
-                    ha="center", va="bottom" if long_trade else "top",
-                    fontsize=7.5, color=color, fontweight="bold",
-                    bbox=dict(boxstyle="round,pad=0.12", fc="white", ec=color, alpha=0.85),
-                    zorder=7)
+        _day_trade_label(ax, k + 1, pl, ex, t["EntryPrice"], color)
 
         cum += pl
         cum_x.append(xx)
@@ -797,7 +801,7 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
     low = float(day["Low"].min())
     high = float(day["High"].max())
     pad = max(high - low, 1.0) * 0.05
-    ax.set_ylim(low - pad, high + pad)
+    ax.set_ylim(low - pad, high + max(high - low, 1.0) * 0.65)
     ax.set_ylabel("Price")
     ax.legend(loc="upper left", fontsize=8, ncol=4, framealpha=0.9)
 

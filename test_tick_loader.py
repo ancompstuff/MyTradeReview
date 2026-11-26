@@ -7,10 +7,11 @@ from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import pandas as pd
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 import config
 import tick_loader
-from charting import create_day_figure, create_scalp_figure, create_trade_figure
+from charting import create_day_figure, create_scalp_figure, create_trade_figure, open_day_chart
 from data_loader import ALL_OPS_COLUMNS, add_market_indicators, load_trades
 from pdf_export import _format_pdf_times, generate_daily_trade_pdf
 from reviews import load_reviews, merge_reviews
@@ -69,6 +70,40 @@ class TickDateTests(unittest.TestCase):
                     create_trade_figure(market, trade),
                     create_scalp_figure(trade, scalp_bars, view_start, view_end, 5.0),
                 )
+                day_fig, trade_fig, _ = figures
+                day_ax = day_fig.axes[0]
+                FigureCanvasAgg(day_fig).draw()
+                label = next(text for text in day_ax.texts if text.get_text().startswith("#1"))
+                self.assertGreater(
+                    label.get_bbox_patch().get_window_extent().y0,
+                    day_ax.transData.transform((0, bars["High"].iloc[:2].max()))[1],
+                )
+                self.assertEqual(label.xy[1], trade.EntryPrice)
+                self.assertIsNotNone(label.arrow_patch)
+
+                price_ax = trade_fig.axes[1]
+                FigureCanvasAgg(trade_fig).draw()
+                summary = next(text for text in price_ax.texts if text.get_text().startswith("Realized move:"))
+                self.assertLess(
+                    summary.get_window_extent().y1,
+                    price_ax.transData.transform((0, bars["Low"].iloc[:2].min()))[1],
+                )
+                self.assertIn("Capture of MFE:", summary.get_text())
+
+                with patch("charting.tk.Toplevel"), patch("charting.ttk.Frame"), \
+                        patch("charting.ttk.Button"), patch("charting.ttk.Label"), \
+                        patch("charting.FigureCanvasTkAgg") as canvas, \
+                        patch("charting.NavigationToolbar2Tk"):
+                    open_day_chart(None, market, trades, trade.Date)
+                screen_fig = canvas.call_args.args[0]
+                FigureCanvasAgg(screen_fig).draw()
+                screen_ax = screen_fig.axes[0]
+                screen_label = next(text for text in screen_ax.texts if text.get_text().startswith("#1"))
+                self.assertGreater(
+                    screen_label.get_bbox_patch().get_window_extent().y0,
+                    screen_ax.transData.transform((0, bars["High"].iloc[:2].max()))[1],
+                )
+                plt.close(screen_fig)
                 for fig in figures:
                     _format_pdf_times(fig)
                     fig.canvas.draw()
@@ -81,6 +116,12 @@ class TickDateTests(unittest.TestCase):
                     self.assertTrue(all(label.get_rotation() == 45 for label in labels))
                     boxes = [label.get_window_extent(renderer) for label in labels]
                     self.assertTrue(all(not first.overlaps(second) for first, second in zip(boxes, boxes[1:])))
+                    if fig is trade_fig:
+                        self.assertTrue(all(not box.overlaps(summary.get_window_extent(renderer)) for box in boxes))
+                        self.assertLess(
+                            summary.get_window_extent(renderer).y1,
+                            price_ax.transData.transform((0, bars["Low"].iloc[:2].min()))[1],
+                        )
                     for axis in fig.axes:
                         if not axis.axison:
                             for text in axis.texts:
