@@ -24,7 +24,7 @@ def _save_last(data: dict) -> None:
 
 def ask_for_files(parent):
     """
-    Returns the selected inputs, including optional 15-minute files, or None.
+    Returns the selected inputs, including optional context chart files, or None.
     source = "minute" (Profit 1-minute CSV) or "tick" (Scalper Pro tick CSV).
     """
     last = _load_last()
@@ -91,13 +91,13 @@ def ask_for_files(parent):
     tick_btn.grid(row=4, column=2)
 
     for row, label, var, key, setting in (
-        (5, "Dollar 15-minute CSV:", dollar_15_var, "DOLLAR", "dollar_15_file"),
-        (6, "WINFUT 15-minute CSV:", win_15_var, "WIN", "win_15_file"),
+        (5, "Dollar chart CSV:", dollar_15_var, "DOLLAR", "dollar_15_file"),
+        (6, "WINFUT chart CSV:", win_15_var, "WIN", "win_15_file"),
     ):
         ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=(8, 0))
         ttk.Entry(frame, textvariable=var, width=72).grid(row=row, column=1, padx=8, pady=(8, 0))
         ttk.Button(frame, text="Browse...", command=lambda v=var, k=key: browse(
-            v, f"Select {k} 15-minute CSV", config.DEFAULT_MARKET_DIR)).grid(row=row, column=2, pady=(8, 0))
+            v, f"Select {k} chart CSV", config.DEFAULT_MARKET_DIR)).grid(row=row, column=2, pady=(8, 0))
         if setting not in last and config.DEFAULT_15MIN_FILES[key].is_file():
             var.set(str(config.DEFAULT_15MIN_FILES[key]))
 
@@ -158,7 +158,7 @@ def ask_for_files(parent):
             if text:
                 path = Path(text).expanduser()
                 if not path.is_file():
-                    messagebox.showerror("15-minute file missing", f"Not found:\n{path}", parent=top)
+                    messagebox.showerror("Chart file missing", f"Not found:\n{path}", parent=top)
                     return
                 files_15[key] = path
         reviews_file = Path(reviews_var.get()).expanduser()

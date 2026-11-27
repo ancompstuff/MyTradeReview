@@ -614,8 +614,9 @@ def create_market_figure(market: pd.DataFrame | None, instrument: str):
     ticks = list(range(0, len(day), step))
     if len(day) - 1 not in ticks:
         ticks.append(len(day) - 1)
+    daily = "TimeText" in day.columns and day["TimeText"].eq("").all()
     multi_day = day["DateTime"].dt.date.nunique() > 1
-    fmt = "%d/%m/%y %H:%M" if multi_day else "%H:%M"
+    fmt = "%d/%m/%y" if daily else "%d/%m/%y %H:%M" if multi_day else "%H:%M"
     axv.set_xticks(ticks, [day.iloc[i]["DateTime"].strftime(fmt) for i in ticks], rotation=45, ha="right", fontsize=8)
     for axis in (ax, axr):
         axis.tick_params(labelbottom=False)
@@ -623,7 +624,8 @@ def create_market_figure(market: pd.DataFrame | None, instrument: str):
         axis.grid(True, alpha=0.18)
         axis.set_axisbelow(True)
     first, last = day["DateTime"].iloc[0], day["DateTime"].iloc[-1]
-    fig.suptitle(f"{instrument} - {len(day)} bars, {first:%d/%m/%Y %H:%M} to {last:%d/%m/%Y %H:%M}",
+    title_fmt = "%d/%m/%Y" if daily else "%d/%m/%Y %H:%M"
+    fig.suptitle(f"{instrument} - {len(day)} bars, {first.strftime(title_fmt)} to {last.strftime(title_fmt)}",
                  fontweight="bold")
     fig.subplots_adjust(left=0.08, right=0.98, top=0.92, bottom=0.14)
     return fig

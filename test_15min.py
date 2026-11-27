@@ -10,7 +10,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_pdf import PdfPages
 
 from charting import create_market_figure
-from data_loader import load_15min_markets
+from data_loader import load_15min_markets, load_market
 from pdf_export import generate_daily_trade_pdf
 
 
@@ -41,6 +41,35 @@ class FifteenMinuteTests(unittest.TestCase):
         self.assertEqual(fig._suptitle.get_text(), "Dollar - 3 bars, 23/11/2026 17:00 to 24/11/2026 09:15")
         with self.assertRaisesRegex(ValueError, "must start with DOLPRO"):
             load_15min_markets({"DOLLAR": self.files["WIN"]})
+
+    def test_daily_exports_for_both_markets(self):
+        for key, asset in (("WIN", "INDFUT"), ("DOLLAR", "DOLFUT")):
+            path = self.root / f"{asset}.csv"
+            path.write_text(
+                "Ativo;Data;Abertura;Máximo;Mínimo;Fechamento;Volume;Quantidade\n"
+                f"{asset};19/11/26;169.870;169.950;167.230;167.605;783.279,00;23.226\n"
+                f"{asset};18/11/2026;171.105;171.780;168.560;168.970;777.538,00;22.858\n",
+                encoding="cp1252",
+            )
+            market = load_15min_markets({key: path})[key]
+            self.assertEqual(market["DateTime"].tolist(), [
+                pd.Timestamp("2026-11-18"), pd.Timestamp("2026-11-19")
+            ])
+            self.assertEqual(market["Open"].tolist(), [171105, 169870])
+            self.assertEqual(market["Close"].tolist(), [168970, 167605])
+            self.assertEqual(market["Quantity"].tolist(), [22858, 23226])
+            fig = create_market_figure(market, key)
+            FigureCanvasAgg(fig).draw()
+            self.assertEqual(len(fig.axes[0].patches), 2)
+            self.assertEqual(fig._suptitle.get_text(), f"{key} - 2 bars, 18/11/2026 to 19/11/2026")
+            self.assertEqual([x.get_text() for x in fig.axes[-1].get_xticklabels()],
+                             ["18/11/26", "19/11/26"])
+
+    def test_daily_export_missing_column_rejected(self):
+        path = self.root / "incomplete.csv"
+        path.write_text("Ativo;Data;Hora;Abertura;Maximo;Minimo;Fechamento;Volume\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "daily or intraday OHLC"):
+            load_market(path)
 
     def test_daily_pdf_page_order_and_missing_file(self):
         trades = pd.DataFrame([{

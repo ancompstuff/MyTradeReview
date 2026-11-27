@@ -398,12 +398,20 @@ def load_trades(path: Path) -> pd.DataFrame:
 
 def load_market(path: Path, fast_ma: int = 9, slow_ma: int = 20) -> pd.DataFrame:
     df = _read_csv_flexible(path, sep=";", dtype=str)
-    if len(df.columns) < 9:
-        raise ValueError(f"Market file {path.name} does not look like a Profit OHLC export.")
+    headers = [str(column).strip().lower().lstrip("\ufeff") for column in df.columns]
+    if len(headers) >= 9 and headers[:3] == ["ativo", "data", "hora"]:
+        df = df.iloc[:, :9].copy()
+        df.columns = ["Asset", "DateText", "TimeText", "Open", "High", "Low", "Close", "Volume", "Quantity"]
+        timestamps = df["DateText"] + " " + df["TimeText"]
+    elif len(headers) >= 8 and headers[:3] == ["ativo", "data", "abertura"]:
+        df = df.iloc[:, :8].copy()
+        df.columns = ["Asset", "DateText", "Open", "High", "Low", "Close", "Volume", "Quantity"]
+        df["TimeText"] = ""
+        timestamps = df["DateText"]
+    else:
+        raise ValueError(f"Market file {path.name} does not look like a Profit daily or intraday OHLC export.")
 
-    df = df.iloc[:, :9].copy()
-    df.columns = ["Asset", "DateText", "TimeText", "Open", "High", "Low", "Close", "Volume", "Quantity"]
-    df["DateTime"] = pd.to_datetime(df["DateText"] + " " + df["TimeText"], dayfirst=True, errors="coerce")
+    df["DateTime"] = pd.to_datetime(timestamps, format="mixed", dayfirst=True, errors="coerce")
     df = df[df["DateTime"].notna()].copy()
 
     for col in ["Open", "High", "Low", "Close", "Volume", "Quantity"]:
@@ -423,7 +431,7 @@ def load_15min_markets(files: dict[str, Path], fast_ma: int = 9, slow_ma: int = 
         assets = market["Asset"].astype(str).str.strip().str.upper()
         prefixes = ("DOLPRO", "DOLFUT", "WDOFUT") if key == "DOLLAR" else ("WINFUT", "INDFUT")
         if not assets.str.startswith(prefixes).all():
-            raise ValueError(f"{path.name} must start with {", ".join(prefixes)} in the Ativo column.")
+            raise ValueError(f"{path.name} must start with {', '.join(prefixes)} in the Ativo column.")
         markets[key] = market
     return markets
 

@@ -204,7 +204,9 @@ existing caches are rebuilt once after the date parsing update.
 In **Select input files**, optionally select a Dollar CSV (`Ativo` starting
 `DOLPRO`, `DOLFUT` or `WDOFUT`) and a WINFUT CSV (`WINFUT` or `INDFUT`). Any
 timeframe (5-minute, 15-minute, hourly, daily) works, and the file dates need not
-match the trade day. Selections are remembered.
+match the trade day. Profit daily exports omit the `Hora` column and may use
+two-digit years; both daily and intraday layouts are supported. Selections are
+remembered.
 
 **Print Dollar** and **Print winfut** open a chart of the latest 250 bars of the
 selected file (they do not send anything to a printer). The daily PDF places the
