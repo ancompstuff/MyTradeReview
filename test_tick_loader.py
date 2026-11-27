@@ -134,7 +134,9 @@ class TickDateTests(unittest.TestCase):
                     trades, {"WIN": market}, root / "review.pdf", tick_parquet=parquet
                 )
                 self.assertTrue(result.is_file())
-                self.assertEqual(problems, [])
+                self.assertEqual(problems, [
+                    "No Dollar 15-minute file loaded.", "No WINFUT 15-minute file loaded."
+                ])
 
 
 if __name__ == "__main__":

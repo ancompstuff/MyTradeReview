@@ -135,11 +135,12 @@ def generate_daily_trade_pdf(
     pdf_path: str | Path,
     tick_parquet: Path | None = None,
     status_callback=None,
+    markets_15min: dict[str, pd.DataFrame] | None = None,
 ) -> tuple[Path, list[str]]:
-    """Write a day overview, statistics page, and individual trade plots to one A4 PDF."""
+    """Write the overview, 15-minute context, statistics and trade plots to one PDF."""
     import tick_loader
     import config
-    from charting import create_day_figure, create_trade_figure, create_scalp_figure
+    from charting import create_day_figure, create_trade_figure, create_scalp_figure, create_15min_figure
     from stats import create_stats_figure
 
     if day_trades is None or day_trades.empty:
@@ -162,6 +163,7 @@ def generate_daily_trade_pdf(
 
         roots = day_trades["Root"].dropna().unique().tolist()
         overview_market = next((markets.get(root) for root in roots if markets.get(root) is not None), None)
+        overview_error = None
         if overview_market is not None:
             try:
                 fig = create_day_figure(overview_market, day_trades, session_date)
@@ -170,9 +172,31 @@ def generate_daily_trade_pdf(
                 plt.close(fig)
                 pages_written += 1
             except Exception as exc:
-                problems.append(f"Could not create day overview: {exc}")
+                overview_error = f"Could not create day overview: {exc}"
         else:
-            problems.append("Could not create day overview: no market data loaded.")
+            overview_error = "Could not create day overview: no market data loaded."
+        if overview_error:
+            problems.append(overview_error)
+            fig = plt.figure(figsize=(11.69, 8.27))
+            fig.text(0.5, 0.55, "Day overview unavailable", ha="center", fontsize=18)
+            fig.text(0.5, 0.45, overview_error, ha="center", fontsize=12)
+            pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
+            plt.close(fig)
+
+        for key, label in (("DOLLAR", "Dollar"), ("WIN", "WINFUT")):
+            if status_callback:
+                status_callback(f"Creating {label} 15-minute page...")
+            try:
+                fig = create_15min_figure((markets_15min or {}).get(key), session_date, label)
+                _format_pdf_times(fig)
+                pages_written += 1
+            except ValueError as exc:
+                problems.append(str(exc))
+                fig = plt.figure(figsize=(11.69, 8.27))
+                fig.text(0.5, 0.55, f"{label} 15-minute chart", ha="center", fontsize=18)
+                fig.text(0.5, 0.45, str(exc), ha="center", fontsize=12)
+            pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
+            plt.close(fig)
 
         if status_callback:
             status_callback("Creating statistics page...")

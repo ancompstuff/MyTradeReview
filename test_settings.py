@@ -20,6 +20,39 @@ class SettingsTests(unittest.TestCase):
             })
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
+    def test_picker_returns_and_remembers_15min_files(self):
+        import tkinter as tk
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(config, "SETTINGS_FILE", Path(tmp) / "settings.json"):
+            root = Path(tmp)
+            for name in ("trades.csv", "market.csv", "dollar.csv", "win.csv"):
+                (root / name).touch()
+            file_picker._save_last({
+                "trades_file": str(root / "trades.csv"),
+                "market_file": str(root / "market.csv"),
+                "dollar_15_file": str(root / "dollar.csv"),
+                "win_15_file": str(root / "win.csv"),
+            })
+            parent = tk.Tk()
+            parent.withdraw()
+            try:
+                def load():
+                    top = next(w for w in parent.winfo_children() if isinstance(w, tk.Toplevel))
+                    for frame in top.winfo_children():
+                        for child in frame.winfo_children():
+                            for button in child.winfo_children():
+                                if isinstance(button, file_picker.ttk.Button) and button.cget("text") == "Load":
+                                    button.invoke()
+                                    return
+                parent.after(50, load)
+                result = file_picker.ask_for_files(parent)
+                self.assertEqual(result[-1], {"DOLLAR": root / "dollar.csv", "WIN": root / "win.csv"})
+                self.assertEqual(file_picker._load_last()["dollar_15_file"], str(root / "dollar.csv"))
+                self.assertEqual(file_picker._load_last()["win_15_file"], str(root / "win.csv"))
+            finally:
+                parent.destroy()
+
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_pdf_directory_survives_reload_and_is_used_by_next_export(self):
         import app
 

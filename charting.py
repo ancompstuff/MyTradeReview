@@ -574,6 +574,71 @@ def _prepare_day(market: pd.DataFrame, session_date) -> pd.DataFrame:
     return day
 
 
+def create_15min_figure(market: pd.DataFrame | None, session_date, instrument: str):
+    """Build a selected-session 15-minute market chart, independent of trade instrument."""
+    if market is None or market.empty:
+        raise ValueError(f"No {instrument} 15-minute file loaded.")
+    if not market["SessionDate"].eq(session_date).any():
+        raise ValueError(f"No {instrument} 15-minute data for {session_date:%d/%m/%Y}.")
+    day = _prepare_day(market, session_date)
+    fig = Figure(figsize=(11.69, 8.27), dpi=FIG_DPI)
+    gs = fig.add_gridspec(3, 1, height_ratios=[6, 1, 1], hspace=0.05)
+    ax = fig.add_subplot(gs[0])
+    axr = fig.add_subplot(gs[1], sharex=ax)
+    axv = fig.add_subplot(gs[2], sharex=ax)
+    x = np.arange(len(day))
+    span = max(day["High"].max() - day["Low"].min(), 1.0)
+    ax.vlines(x, day["Low"], day["High"], color="black", linewidth=0.7)
+    for i, row in day.iterrows():
+        ax.add_patch(Rectangle((i - 0.33, min(row["Open"], row["Close"])), 0.66,
+                               max(abs(row["Close"] - row["Open"]), span * 0.00035),
+                               facecolor="white" if row["Close"] >= row["Open"] else "black",
+                               edgecolor="black", linewidth=0.7))
+    for column, label, color in (
+        ("MA9", "MA 9", "#d97706"), ("MA20", "MA 20", "#2563eb"),
+        ("MA80", "MA 80", "#111827"), ("VWAP", "Daily VWAP", "#d4aa00"),
+    ):
+        ax.plot(x, day[column], label=label, color=color, linewidth=1.2)
+    ax.legend(loc="upper left", fontsize=8, ncol=4)
+    ax.set_ylabel("Price")
+    axr.plot(x, day["RSI14"], color="#7c3aed", linewidth=1)
+    axr.axhline(70, color="#b91c1c", linestyle="--", linewidth=0.8)
+    axr.axhline(30, color="#15803d", linestyle="--", linewidth=0.8)
+    axr.set_ylim(0, 100)
+    axr.set_ylabel("RSI")
+    axv.bar(x, day["Quantity"].fillna(0), width=0.66, color="#6b7280")
+    axv.set_ylabel("Qty")
+    step = max(1, math.ceil(len(day) / 14))
+    ticks = list(range(0, len(day), step))
+    if len(day) - 1 not in ticks:
+        ticks.append(len(day) - 1)
+    axv.set_xticks(ticks, [day.iloc[i]["DateTime"].strftime("%H:%M") for i in ticks])
+    for axis in (ax, axr):
+        axis.tick_params(labelbottom=False)
+    for axis in (ax, axr, axv):
+        axis.grid(True, alpha=0.18)
+        axis.set_axisbelow(True)
+    fig.suptitle(f"{instrument} 15-minute chart - {session_date:%d/%m/%Y}", fontweight="bold")
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.92, bottom=0.08)
+    return fig
+
+
+def open_15min_chart(parent, market: pd.DataFrame | None, session_date, instrument: str):
+    try:
+        fig = create_15min_figure(market, session_date, instrument)
+    except ValueError as exc:
+        messagebox.showerror("15-minute chart", str(exc), parent=parent)
+        return
+    win = tk.Toplevel(parent)
+    win.title(f"{instrument} 15-minute chart - {session_date:%d/%m/%Y}")
+    win.geometry("1200x850")
+    canvas = FigureCanvasTkAgg(fig, master=win)
+    canvas.draw()
+    canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+    toolbar = NavigationToolbar2Tk(canvas, win)
+    toolbar.update()
+
+
 def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_date):
     """Build the full-day overview chart without creating a Tkinter window."""
     day = _prepare_day(market, session_date)

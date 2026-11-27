@@ -23,8 +23,8 @@ from pathlib import Path
 import pandas as pd
 
 import config
-from data_loader import load_all, add_market_indicators
-from charting import open_trade_chart, open_day_chart, open_scalp_chart
+from data_loader import load_all, load_15min_markets, add_market_indicators
+from charting import open_trade_chart, open_day_chart, open_scalp_chart, open_15min_chart
 from reviews import load_reviews, save_review, merge_reviews
 from stats import make_stats_report
 from file_picker import ask_for_files
@@ -45,6 +45,7 @@ class TradeReviewApp(tk.Tk):
 
         self.trades = pd.DataFrame()
         self.markets = {}
+        self.markets_15min = {}
         self.reviews = pd.DataFrame()
         self.view_df = pd.DataFrame()
         self.selected_trade_id = None
@@ -71,6 +72,8 @@ class TradeReviewApp(tk.Tk):
 
         filters = ttk.Frame(self, padding=(8, 2, 8, 8))
         filters.pack(fill=tk.X)
+        ttk.Button(filters, text="Print Dollar", command=lambda: self.open_15min_chart("DOLLAR")).pack(side=tk.RIGHT, padx=3)
+        ttk.Button(filters, text="Print winfut", command=lambda: self.open_15min_chart("WIN")).pack(side=tk.RIGHT, padx=3)
 
         ttk.Label(filters, text="Trade source:").pack(side=tk.LEFT)
         self.trade_source_var = tk.StringVar(value="")
@@ -188,21 +191,19 @@ class TradeReviewApp(tk.Tk):
             self.status_var.set("Load cancelled.")
             return
 
-        trades_file, market_choice, data_file, source, reviews_file = choice
-        self.reviews_file = reviews_file
-
+        trades_file, market_choice, data_file, source, reviews_file, files_15 = choice
         try:
-            self.tick_parquet = None
+            tick_parquet = None
             market_df = None
 
             if source == "tick":
                 self.status_var.set("Preparing tick file (first time may take a while)...")
                 self.update_idletasks()
-                self.tick_parquet = tick_loader.ensure_parquet(data_file)
+                tick_parquet = tick_loader.ensure_parquet(data_file)
 
                 self.status_var.set("Building 1-minute bars from tick file...")
                 self.update_idletasks()
-                minute_df = tick_loader.minute_bars(self.tick_parquet)
+                minute_df = tick_loader.minute_bars(tick_parquet)
                 market_df = add_market_indicators(minute_df, config.MA_FAST, config.MA_SLOW)
 
             self.status_var.set("Reading trades...")
@@ -219,9 +220,15 @@ class TradeReviewApp(tk.Tk):
                     market_df=market_df,
                 )
 
+            markets_15min = load_15min_markets(files_15, config.MA_FAST, config.MA_SLOW)
+            reviews = load_reviews(reviews_file)
+            reviewed_trades = merge_reviews(trades, reviews)
             self.markets = markets
-            self.reviews = load_reviews(self.reviews_file)
-            self.trades = merge_reviews(trades, self.reviews)
+            self.markets_15min = markets_15min
+            self.tick_parquet = tick_parquet
+            self.reviews_file = reviews_file
+            self.reviews = reviews
+            self.trades = reviewed_trades
 
             sources = sorted(self.trades["Source"].unique().tolist())
             self.trade_source_combo.configure(values=sources)
@@ -244,7 +251,6 @@ class TradeReviewApp(tk.Tk):
                     parent=self,
                 )
         except Exception as exc:
-            self.tick_parquet = None
             messagebox.showerror("Could not load files", str(exc))
             self.status_var.set("Load failed.")
 
@@ -514,6 +520,7 @@ class TradeReviewApp(tk.Tk):
                 pdf_path,
                 tick_parquet=self.tick_parquet,
                 status_callback=lambda message: self.status_var.set(message),
+                markets_15min=self.markets_15min,
             )
             if problems:
                 messagebox.showwarning(
@@ -525,6 +532,15 @@ class TradeReviewApp(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Could not create PDF", str(exc))
             self.status_var.set("PDF export failed.")
+
+    def open_15min_chart(self, instrument):
+        day_text = self.day_var.get()
+        if not day_text or day_text not in self._day_values():
+            messagebox.showinfo("Select a day", "Choose a day in the Day dropdown first.")
+            return
+        session_date = datetime.strptime(day_text, "%d/%m/%Y").date()
+        label = "Dollar" if instrument == "DOLLAR" else "WINFUT"
+        open_15min_chart(self, self.markets_15min.get(instrument), session_date, label)
 
     def open_day_chart(self, day_text=None):
         values = self._day_values()

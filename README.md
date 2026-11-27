@@ -199,6 +199,21 @@ Scalper Pro tick CSVs can also be selected as market data. Tick dates may use
 either `dd/mm/yy` or `dd/mm/yyyy`. The first load builds a cached Parquet file;
 existing caches are rebuilt once after the date parsing update.
 
+### 15-minute context and daily PDF
+
+In **Select input files**, optionally select both the Dollar (DOLPRO) and
+WINFUT Profit 15-minute CSVs. The selections are remembered; if the named
+files are placed in `data/`, they are selected automatically on first load.
+Each file must cover the selected trading day. They are separate from the
+1-minute or tick data used for individual trades.
+
+Choose a day and use **Print Dollar** or **Print winfut** to open its
+15-minute chart (these buttons do not send anything to a printer). The charts
+show session candles, moving averages, VWAP, RSI and quantity. The daily PDF
+places Dollar and WINFUT chart pages after the day overview and before the
+statistics and trade pages. If a file or selected date is missing, the PDF
+includes a placeholder and reports a warning.
+
 ## Updating the data later
 
 The project is intended to be reused continuously.

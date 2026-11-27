@@ -399,7 +399,7 @@ def load_trades(path: Path) -> pd.DataFrame:
 def load_market(path: Path, fast_ma: int = 9, slow_ma: int = 20) -> pd.DataFrame:
     df = _read_csv_flexible(path, sep=";", dtype=str)
     if len(df.columns) < 9:
-        raise ValueError(f"Market file {path.name} does not look like a Profit 1-minute export.")
+        raise ValueError(f"Market file {path.name} does not look like a Profit OHLC export.")
 
     df = df.iloc[:, :9].copy()
     df.columns = ["Asset", "DateText", "TimeText", "Open", "High", "Low", "Close", "Volume", "Quantity"]
@@ -410,6 +410,22 @@ def load_market(path: Path, fast_ma: int = 9, slow_ma: int = 20) -> pd.DataFrame
         df[col] = df[col].map(br_number)
 
     return add_market_indicators(df, fast_ma, slow_ma)
+
+
+def load_15min_markets(files: dict[str, Path], fast_ma: int = 9, slow_ma: int = 20):
+    markets = {}
+    for key, path in files.items():
+        if key not in ("DOLLAR", "WIN"):
+            raise ValueError(f"Unknown 15-minute market: {key}")
+        market = load_market(path, fast_ma, slow_ma)
+        if market.empty:
+            raise ValueError(f"No valid market bars found in {path.name}.")
+        assets = market["Asset"].astype(str).str.strip().str.upper()
+        prefixes = ("DOL", "WDO") if key == "DOLLAR" else ("WIN",)
+        if not assets.str.startswith(prefixes).all():
+            raise ValueError(f"{path.name} does not contain only {key} market data.")
+        markets[key] = market
+    return markets
 
 
 def add_market_indicators(df: pd.DataFrame, fast_ma: int = 9, slow_ma: int = 20) -> pd.DataFrame:
