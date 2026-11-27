@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-OUTPUT_DIR = BASE_DIR / "output"
+BASE_DIR = Path(r"G:\TradingSystemTesting")
+DATA_DIR = Path(r"G:\TradingSystemTesting\Trade_by_trade_for_Python")
+OUTPUT_DIR = Path(r"G:\TradingSystemTesting\Review_pdf")
 
 # Reviews output
 REVIEWS_FILE = OUTPUT_DIR / "trade_reviews.csv"

@@ -421,9 +421,9 @@ def load_15min_markets(files: dict[str, Path], fast_ma: int = 9, slow_ma: int = 
         if market.empty:
             raise ValueError(f"No valid market bars found in {path.name}.")
         assets = market["Asset"].astype(str).str.strip().str.upper()
-        prefixes = ("DOL", "WDO") if key == "DOLLAR" else ("WIN",)
+        prefixes = ("DOLPRO", "DOLFUT", "WDOFUT") if key == "DOLLAR" else ("WINFUT", "INDFUT")
         if not assets.str.startswith(prefixes).all():
-            raise ValueError(f"{path.name} does not contain only {key} market data.")
+            raise ValueError(f"{path.name} must start with {", ".join(prefixes)} in the Ativo column.")
         markets[key] = market
     return markets
 

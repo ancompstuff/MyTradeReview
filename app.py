@@ -24,7 +24,7 @@ import pandas as pd
 
 import config
 from data_loader import load_all, load_15min_markets, add_market_indicators
-from charting import open_trade_chart, open_day_chart, open_scalp_chart, open_15min_chart
+from charting import open_trade_chart, open_day_chart, open_scalp_chart, open_market_chart
 from reviews import load_reviews, save_review, merge_reviews
 from stats import make_stats_report
 from file_picker import ask_for_files
@@ -534,13 +534,8 @@ class TradeReviewApp(tk.Tk):
             self.status_var.set("PDF export failed.")
 
     def open_15min_chart(self, instrument):
-        day_text = self.day_var.get()
-        if not day_text or day_text not in self._day_values():
-            messagebox.showinfo("Select a day", "Choose a day in the Day dropdown first.")
-            return
-        session_date = datetime.strptime(day_text, "%d/%m/%Y").date()
         label = "Dollar" if instrument == "DOLLAR" else "WINFUT"
-        open_15min_chart(self, self.markets_15min.get(instrument), session_date, label)
+        open_market_chart(self, self.markets_15min.get(instrument), label)
 
     def open_day_chart(self, day_text=None):
         values = self._day_values()

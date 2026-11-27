@@ -135,7 +135,7 @@ class TickDateTests(unittest.TestCase):
                 )
                 self.assertTrue(result.is_file())
                 self.assertEqual(problems, [
-                    "No Dollar 15-minute file loaded.", "No WINFUT 15-minute file loaded."
+                    "No Dollar file loaded.", "No WINFUT file loaded."
                 ])
 
 

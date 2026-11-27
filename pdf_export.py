@@ -140,7 +140,7 @@ def generate_daily_trade_pdf(
     """Write the overview, 15-minute context, statistics and trade plots to one PDF."""
     import tick_loader
     import config
-    from charting import create_day_figure, create_trade_figure, create_scalp_figure, create_15min_figure
+    from charting import create_day_figure, create_trade_figure, create_scalp_figure, create_market_figure
     from stats import create_stats_figure
 
     if day_trades is None or day_trades.empty:
@@ -185,15 +185,15 @@ def generate_daily_trade_pdf(
 
         for key, label in (("DOLLAR", "Dollar"), ("WIN", "WINFUT")):
             if status_callback:
-                status_callback(f"Creating {label} 15-minute page...")
+                status_callback(f"Creating {label} market page...")
             try:
-                fig = create_15min_figure((markets_15min or {}).get(key), session_date, label)
+                fig = create_market_figure((markets_15min or {}).get(key), label)
                 _format_pdf_times(fig)
                 pages_written += 1
             except ValueError as exc:
                 problems.append(str(exc))
                 fig = plt.figure(figsize=(11.69, 8.27))
-                fig.text(0.5, 0.55, f"{label} 15-minute chart", ha="center", fontsize=18)
+                fig.text(0.5, 0.55, f"{label} chart", ha="center", fontsize=18)
                 fig.text(0.5, 0.45, str(exc), ha="center", fontsize=12)
             pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
             plt.close(fig)
