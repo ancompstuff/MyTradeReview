@@ -73,6 +73,8 @@ Each chart is designed for a roughly 12 x 9 monitor window and shows:
 
 The price scale is deliberately kept tight around the visible candles so distant reference levels do not flatten the chart.
 
+On the tick-based scalp chart, exit details are displayed in a separate band above the price chart, with lines connecting them to their exit markers.
+
 Vertical grid lines are shared between the RSI, price and volume panels so candles, time marks and volume bars line up visually.
 
 ### Previous / next trade navigation

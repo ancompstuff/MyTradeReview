@@ -10,7 +10,7 @@ from tkinter import ttk, messagebox
 
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
-from matplotlib.patches import Rectangle, Patch
+from matplotlib.patches import Rectangle, Patch, ConnectionPatch
 from matplotlib.transforms import blended_transform_factory
 
 import config
@@ -1143,6 +1143,30 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     return fig
 
 
+def _add_scalp_exit_labels(ax, label_ax, exits: pd.DataFrame, root: str, xpos):
+    label_ax.set_axis_off()
+    label_ax.set_zorder(2)
+    for k, e in exits.iterrows():
+        pl = float(e["pl"])
+        color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
+        px = float(e["ExitPrice"])
+        cnt = f"x{int(e['n'])}  " if e["n"] > 1 else ""
+        label = f"{cnt}{_ts_ms(e['first'])}  {_price_fmt(root, px)}  ({pl:+.2f})"
+        y = 1 - (k + 0.5) / len(exits)
+        text = label_ax.text(
+            0.01, y, label, transform=label_ax.transAxes, ha="left", va="center",
+            fontsize=8, color="#111827", clip_on=True,
+            bbox=dict(boxstyle="round,pad=0.2", fc="white", ec=color, alpha=0.95),
+        )
+        text.get_bbox_patch().set_clip_on(True)
+        text.get_bbox_patch().set_clip_path(label_ax.patch)
+        ax.add_artist(ConnectionPatch(
+            xyA=(0.01, y), coordsA=label_ax.transAxes,
+            xyB=(xpos(e["first"]), px), coordsB=ax.transData,
+            patchA=text.get_bbox_patch(), arrowstyle="-", linewidth=0.8, color=color, zorder=8,
+        ))
+
+
 def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, view_end,
                      tick_size: float, on_previous=None, on_next=None,
                      has_previous: bool = False, has_next: bool = False,
@@ -1181,13 +1205,14 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_text)
 
     fig = Figure(figsize=(14, 9.5), dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(6, 1, height_ratios=[9.0, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
-    ax = fig.add_subplot(gs[0])
-    axv = fig.add_subplot(gs[1], sharex=ax)
-    axd = fig.add_subplot(gs[2], sharex=ax)
-    axc = fig.add_subplot(gs[3], sharex=ax)
-    axe = fig.add_subplot(gs[4], sharex=ax)
-    axi = fig.add_subplot(gs[5])
+    gs = fig.add_gridspec(7, 1, height_ratios=[0.4 * len(exits), 9.0, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
+    ax_labels = fig.add_subplot(gs[0])
+    ax = fig.add_subplot(gs[1])
+    axv = fig.add_subplot(gs[2], sharex=ax)
+    axd = fig.add_subplot(gs[3], sharex=ax)
+    axc = fig.add_subplot(gs[4], sharex=ax)
+    axe = fig.add_subplot(gs[5], sharex=ax)
+    axi = fig.add_subplot(gs[6])
     axi.axis("off")
 
     n = len(v)
@@ -1222,7 +1247,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     ex = xpos(entry_dt)
 
     exit_xs = []
-    for k, e in exits.iterrows():
+    for _, e in exits.iterrows():
         xx = xpos(e["first"])
         exit_xs.append(xx)
         pl = float(e["pl"])
@@ -1232,29 +1257,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         ax.plot([ex, xx], [entry_px, px], color=col, linewidth=1.8, zorder=5)
         ax.scatter([xx], [px], s=75, marker="X", color="#111827", edgecolor="white", linewidth=0.6, zorder=6)
 
-        cnt = f"x{int(e['n'])}  " if e["n"] > 1 else ""
-        label = f"{cnt}{_ts_ms(e['first'])}  {_price_fmt(root, px)}  ({pl:+.2f})"
-
-        # spread labels more aggressively when many exits cluster together
-        up = (k % 2 == 0)
-
-        x_jitter = 12 + (k % 3) * 26  # 12, 38, 64 px horizontally
-        base_y = 18 + (k // 2) * 20  # larger vertical spacing
-        y_off = base_y if up else -base_y
-
-        ax.annotate(
-            label,
-            xy=(xx, px),
-            xytext=(x_jitter, y_off),
-            textcoords="offset points",
-            ha="left",
-            va="bottom" if up else "top",
-            fontsize=8,
-            color="#111827",
-            bbox=dict(boxstyle="round,pad=0.2", fc="white", ec=col, alpha=0.95),
-            arrowprops=dict(arrowstyle="-", lw=0.8, color=col),
-            zorder=8
-        )
+    _add_scalp_exit_labels(ax, ax_labels, exits, root, xpos)
 
     ax.scatter([ex], [entry_px], s=130, marker="^" if long_trade else "v",
                color=entry_color, edgecolor="black", linewidth=0.7, zorder=7)
