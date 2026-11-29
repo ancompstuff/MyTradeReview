@@ -5,7 +5,7 @@ import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.patches import ConnectionPatch
 
-from charting import open_scalp_chart
+from charting import create_scalp_figure, open_scalp_chart
 
 
 class ScalpExitLabelTests(unittest.TestCase):
@@ -55,6 +55,11 @@ class ScalpExitLabelTests(unittest.TestCase):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs)
 
         fig = figures[0]
+        self.assertEqual(fig.axes[5].get_ylabel(), "Effort - Result")
+        pdf_fig = create_scalp_figure(
+            trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs
+        )
+        self.assertEqual(pdf_fig.axes[4].get_ylabel(), "Effort - Result")
         labels, price = fig.axes[:2]
         self.assertEqual(len(labels.texts), 2)
         self.assertEqual(labels.texts[0].get_text(), "x4  09:20:06.389  105  (-80.00)")

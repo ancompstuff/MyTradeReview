@@ -1117,7 +1117,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     axe.axhspan(-4, -1.0, color="#b91c1c", alpha=0.08)
     axe.axhspan(1.0, 4, color="#15803d", alpha=0.08)
     axe.set_ylim(-4, 4)
-    axe.set_ylabel("Effort/Result", fontsize=8)
+    axe.set_ylabel("Effort - Result", fontsize=8)
 
     for a in (ax, axv, axd, axc, axe):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
@@ -1303,7 +1303,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         er = v["EffortResult"].values
         axe.bar(x, er, width=0.85, color=np.where(er >= 0, "#15803d", "#b91c1c"))
         axe.set_ylim(-4, 4)
-    axe.set_ylabel("Effort/Result", fontsize=8)
+    axe.set_ylabel("Effort - Result", fontsize=8)
 
     for a in (ax, axv, axd, axc, axe):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
