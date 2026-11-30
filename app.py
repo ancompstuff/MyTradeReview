@@ -25,7 +25,7 @@ import pandas as pd
 import config
 from data_loader import load_all, load_15min_markets, add_market_indicators
 from charting import open_trade_chart, open_day_chart, open_scalp_chart, open_market_chart
-from reviews import load_reviews, save_review, merge_reviews
+from reviews import load_reviews, save_review, merge_reviews, review_id
 from stats import make_stats_report
 from file_picker import ask_for_files
 import tick_loader
@@ -372,11 +372,91 @@ class TradeReviewApp(tk.Tk):
         same = same[same["PositionId"] == pid].copy()
         return same.sort_values("ExitDT").reset_index(drop=True)
 
+    def _add_chart_review_panel(self, win, body, trade):
+        reviews_file = self.reviews_file
+        sidebar = ttk.Frame(body, padding=(4, 4))
+        sidebar.pack(side=tk.RIGHT, fill=tk.Y)
+        toggle = ttk.Button(sidebar, text="Hide review")
+        toggle.pack(fill=tk.X)
+        panel = ttk.LabelFrame(sidebar, text="Entry review", padding=8)
+        panel.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+
+        grade = tk.StringVar(value=trade.process_grade or "Unreviewed")
+        setup = tk.StringVar(value=trade.setup or "")
+        tag = tk.StringVar(value=trade.mistake_tag or "")
+        for label, variable, values in (
+            ("Grade", grade, config.PROCESS_GRADES),
+            ("Setup", setup, None),
+            ("Primary tag", tag, config.MISTAKE_TAGS),
+        ):
+            ttk.Label(panel, text=label).pack(anchor=tk.W, pady=(5, 0))
+            if values is None:
+                widget = ttk.Entry(panel, textvariable=variable, width=24)
+            else:
+                widget = ttk.Combobox(panel, textvariable=variable, values=values, state="readonly", width=22)
+            widget.pack(fill=tk.X)
+
+        ttk.Label(panel, text="Saved notes").pack(anchor=tk.W, pady=(8, 0))
+        saved_notes = tk.Text(panel, width=24, height=8, wrap="word", state=tk.DISABLED)
+        saved_notes.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(panel, text="Add notes").pack(anchor=tk.W, pady=(8, 0))
+        new_notes = tk.Text(panel, width=24, height=6, wrap="word")
+        new_notes.pack(fill=tk.BOTH, expand=True)
+        current = [grade.get(), setup.get(), tag.get()]
+
+        def display_notes(value):
+            saved_notes.configure(state=tk.NORMAL)
+            saved_notes.delete("1.0", tk.END)
+            saved_notes.insert("1.0", value)
+            saved_notes.configure(state=tk.DISABLED)
+
+        display_notes(trade.notes or "")
+
+        def save():
+            if self.reviews_file != reviews_file or not self.trades.trade_id.eq(trade.trade_id).any():
+                messagebox.showerror(
+                    "Could not save review",
+                    "The loaded trades or reviews file changed. Close this chart and open the trade again.",
+                    parent=win,
+                )
+                return
+            saved = self._save_trade_review(
+                trade, grade.get(), setup.get(), tag.get(),
+                new_notes.get("1.0", "end-1c"), append_notes=True, parent=win,
+            )
+            if saved is not None:
+                display_notes(saved["notes"])
+                new_notes.delete("1.0", tk.END)
+                current[:] = [grade.get(), setup.get(), tag.get()]
+
+        ttk.Button(panel, text="Save review", command=save).pack(fill=tk.X, pady=(8, 0))
+
+        def toggle_panel():
+            if panel.winfo_manager():
+                panel.pack_forget()
+                toggle.configure(text="Show review")
+            else:
+                panel.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+                toggle.configure(text="Hide review")
+
+        toggle.configure(command=toggle_panel)
+
+        def confirm_discard():
+            changed = [grade.get(), setup.get(), tag.get()] != current
+            changed = changed or bool(new_notes.get("1.0", "end-1c").strip())
+            return not changed or messagebox.askyesno(
+                "Unsaved review", "Discard unsaved review changes?", parent=win
+            )
+
+        win.confirm_review_discard = confirm_discard
+        win.protocol("WM_DELETE_WINDOW", lambda: win.destroy() if confirm_discard() else None)
+
     def _chart_trade_ids_in_current_order(self):
         return list(self.tree.get_children(""))
 
-    def _navigate_chart(self, current_trade_id, direction, chart_window):
-        ids = self._chart_trade_ids_in_current_order()
+    def _navigate_chart(self, current_trade_id, direction, chart_window, original_ids=None):
+        visible_ids = self._chart_trade_ids_in_current_order()
+        ids = visible_ids if current_trade_id in visible_ids else (original_ids or visible_ids)
         if current_trade_id not in ids:
             return
 
@@ -384,11 +464,15 @@ class TradeReviewApp(tk.Tk):
         cur_pid = pos_by_id.get(current_trade_id)
 
         idx = ids.index(current_trade_id) + direction
-        while 0 <= idx < len(ids) and cur_pid is not None and pos_by_id.get(ids[idx]) == cur_pid:
+        while 0 <= idx < len(ids):
+            if ids[idx] in visible_ids and (cur_pid is None or pos_by_id.get(ids[idx]) != cur_pid):
+                break
             idx += direction
         if idx < 0 or idx >= len(ids):
             return
 
+        if chart_window is not None and not chart_window.confirm_review_discard():
+            return
         next_id = ids[idx]
         self.tree.selection_set(next_id)
         self.tree.focus(next_id)
@@ -428,8 +512,9 @@ class TradeReviewApp(tk.Tk):
         if group_df is not None:
             position_text += f"   ({len(group_df)} contracts)"
 
-        prev_cb = lambda w: self._navigate_chart(trade.trade_id, -1, w)
-        next_cb = lambda w: self._navigate_chart(trade.trade_id, +1, w)
+        prev_cb = lambda w: self._navigate_chart(trade.trade_id, -1, w, ids)
+        next_cb = lambda w: self._navigate_chart(trade.trade_id, +1, w, ids)
+        review_panel = lambda win, body: self._add_chart_review_panel(win, body, trade)
 
         if self.tick_parquet is not None and group_duration <= config.SCALP_AUTO_MAX_SEC:
             try:
@@ -441,7 +526,7 @@ class TradeReviewApp(tk.Tk):
                     self, trade, bars, v0, v1, tick_size,
                     on_previous=prev_cb, on_next=next_cb,
                     has_previous=has_prev, has_next=has_next,
-                    position_text=position_text, group=group_df,
+                    position_text=position_text, group=group_df, review_panel=review_panel,
                 )
                 return
             except Exception as exc:
@@ -459,6 +544,7 @@ class TradeReviewApp(tk.Tk):
             has_previous=has_prev, has_next=has_next,
             position_text=position_text,
             trade_group=group_df,
+            review_panel=review_panel,
         )
 
     def _day_values(self):
@@ -583,23 +669,34 @@ class TradeReviewApp(tk.Tk):
         if trade is None:
             messagebox.showinfo("Select a trade", "Select a trade before saving a review.")
             return
-        save_review(
-            self.reviews_file,
-            trade.trade_id,
-            self.grade_var.get(),
-            self.setup_var.get(),
-            self.tag_var.get(),
-            self.notes.get("1.0", tk.END).strip(),
+        self._save_trade_review(
+            trade, self.grade_var.get(), self.setup_var.get(), self.tag_var.get(),
+            self.notes.get("1.0", "end-1c"), parent=self,
         )
-        self.reviews = load_reviews(self.reviews_file)
+
+    def _save_trade_review(self, trade, grade, setup, tag, notes, *, append_notes=False, parent):
         base_cols = [c for c in self.trades.columns if c not in ["process_grade", "setup", "mistake_tag", "notes", "updated_at"]]
         base = self.trades[base_cols].copy()
+        try:
+            if append_notes:
+                latest = merge_reviews(base, load_reviews(self.reviews_file))
+                existing = latest.loc[latest.trade_id == trade.trade_id, "notes"].iloc[0]
+                notes = "\n\n".join(part for part in (existing.strip(), notes.strip()) if part)
+            save_review(self.reviews_file, review_id(trade), grade, setup, tag, notes)
+            self.reviews = load_reviews(self.reviews_file)
+        except (OSError, UnicodeError, pd.errors.ParserError, ValueError) as exc:
+            messagebox.showerror("Could not save review", str(exc), parent=parent)
+            return None
+
+        selection = self.tree.selection()
         self.trades = merge_reviews(base, self.reviews)
         self.apply_filters()
-        if trade.trade_id in self.tree.get_children():
-            self.tree.selection_set(trade.trade_id)
-            self.tree.see(trade.trade_id)
+        if selection and selection[0] in self.tree.get_children():
+            self.tree.selection_set(selection[0])
+            self.tree.see(selection[0])
+            self.on_select_trade()
         self.status_var.set("Review saved.")
+        return self.trades.loc[self.trades.trade_id == trade.trade_id].iloc[0]
 
     def sort_tree(self, col, reverse):
         items = [(self.tree.set(k, col), k) for k in self.tree.get_children("")]

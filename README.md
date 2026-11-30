@@ -90,7 +90,7 @@ Navigation follows the current order of the table, including any filters and sor
 
 ### Manual process review
 
-For each trade you can save:
+For each entry you can save:
 
 - Process grade
 - Setup
@@ -104,6 +104,14 @@ output/trade_reviews.csv
 ```
 
 This means replacing the broker and market-data CSVs does not normally overwrite your manual reviews.
+
+The selected trade chart has a collapsible review panel on the right. All exits
+from the same entry share one review. Saving from the chart updates the grade,
+setup and tag, and appends the new notes to the saved notes. Existing individual
+contract reviews remain in the file; their distinct notes are combined until a
+shared entry review is saved. The most recently saved contract review supplies
+the initial grade, setup and tag. Unsaved chart edits are confirmed before
+closing or navigating to another entry.
 
 The intended distinction is important:
 
