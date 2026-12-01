@@ -162,7 +162,7 @@ class TradeReviewApp(tk.Tk):
 
         ttk.Label(review, text="Setup:").grid(row=0, column=2, sticky="w")
         self.setup_var = tk.StringVar()
-        ttk.Entry(review, textvariable=self.setup_var, width=24).grid(row=0, column=3, sticky="ew", padx=(4, 14))
+        ttk.Combobox(review, textvariable=self.setup_var, values=config.SETUPS, width=24).grid(row=0, column=3, sticky="ew", padx=(4, 14))
 
         ttk.Label(review, text="Primary tag:").grid(row=0, column=4, sticky="w")
         self.tag_var = tk.StringVar()

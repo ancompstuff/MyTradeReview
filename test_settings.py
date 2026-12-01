@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pandas as pd
@@ -11,6 +12,34 @@ import file_picker
 
 
 class SettingsTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
+    def test_setup_choices_and_custom_values_save(self):
+        import app
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(app.TradeReviewApp, "load_data"):
+            window = app.TradeReviewApp()
+            try:
+                window.withdraw()
+                window.reviews_file = Path(tmp) / "reviews.csv"
+                window.trades = pd.DataFrame([{"trade_id": "trade-1"}])
+                trade = SimpleNamespace(trade_id="trade-1")
+                review = next(w for w in window.winfo_children() if isinstance(w, app.ttk.LabelFrame))
+                setup = next(w for w in review.winfo_children()
+                             if isinstance(w, app.ttk.Combobox) and str(w.cget("textvariable")) == str(window.setup_var))
+                self.assertEqual(list(setup.cget("values")), config.SETUPS)
+                self.assertEqual(str(setup.cget("state")), "normal")
+                with (patch.object(window, "selected_trade", return_value=trade),
+                      patch.object(window, "apply_filters")):
+                    for value in ("Buy support", "Custom setup", ""):
+                        if value == "Buy support":
+                            setup.current(1)
+                        else:
+                            window.setup_var.set(value)
+                        window.save_current_review()
+                        self.assertEqual(app.load_reviews(window.reviews_file).iloc[0]["setup"], value)
+            finally:
+                window.destroy()
+
     def test_saving_input_settings_preserves_pdf_directory(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(config, "SETTINGS_FILE", Path(tmp) / "settings.json"):
             file_picker._save_last({"pdf_output_dir": "/chosen/folder", "market_choice": "WINFUT"})
