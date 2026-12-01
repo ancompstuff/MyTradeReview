@@ -142,7 +142,7 @@ class TradeSourceTests(unittest.TestCase):
         self.assertEqual(result.loc["leg3", "notes"], "")
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
-    def test_chart_review_appends_notes_and_confirms_unsaved_edits(self):
+    def test_chart_review_appends_notes(self):
         import tkinter as tk
         from tkinter import ttk
         import app
@@ -190,9 +190,6 @@ class TradeSourceTests(unittest.TestCase):
         self.assertTrue(panel.winfo_manager())
         grade.set("A - Good process")
         new_notes.insert("1.0", "new note")
-        with patch.object(app.messagebox, "askyesno", return_value=False):
-            chart.tk.call(chart.protocol("WM_DELETE_WINDOW"))
-            self.assertTrue(chart.winfo_exists())
         save_button.invoke()
         self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note")
         self.assertTrue(chart.save_pending_review())
@@ -294,6 +291,23 @@ class TradeSourceTests(unittest.TestCase):
                 window._navigate_chart(first, 1, chart)
                 save.assert_not_called()
             self.assertIn("first note\n\nextra note", load_reviews(path)["notes"].tolist())
+
+            chart, fields, notes = chart_for(first)
+            notes.insert("1.0", "closing note")
+            with patch.object(app, "save_review", side_effect=OSError("disk full")), \
+                    patch.object(app.messagebox, "showerror") as error, \
+                    patch.object(app.messagebox, "askyesno") as confirm:
+                chart.tk.call(chart.protocol("WM_DELETE_WINDOW"))
+                error.assert_called_once()
+                confirm.assert_not_called()
+            self.assertTrue(chart.winfo_exists())
+            self.assertEqual(notes.get("1.0", "end-1c"), "closing note")
+            with patch.object(app.messagebox, "askyesno") as confirm:
+                chart.tk.call(chart.protocol("WM_DELETE_WINDOW"))
+                confirm.assert_not_called()
+            self.assertFalse(chart.winfo_exists())
+            self.assertIn("first note\n\nextra note\n\nclosing note",
+                          load_reviews(path)["notes"].tolist())
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_source_selector_scopes_reviews_statistics_charts_and_pdf(self):

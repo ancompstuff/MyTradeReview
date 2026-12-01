@@ -445,13 +445,8 @@ class TradeReviewApp(tk.Tk):
             return ([grade.get(), setup.get(), tag.get()] != current
                     or bool(new_notes.get("1.0", "end-1c").strip()))
 
-        def confirm_discard():
-            return not has_changes() or messagebox.askyesno(
-                "Unsaved review", "Discard unsaved review changes?", parent=win
-            )
-
         win.save_pending_review = lambda: not has_changes() or save()
-        win.protocol("WM_DELETE_WINDOW", lambda: win.destroy() if confirm_discard() else None)
+        win.protocol("WM_DELETE_WINDOW", lambda: win.destroy() if win.save_pending_review() else None)
 
     def _chart_trade_ids_in_current_order(self):
         return list(self.tree.get_children(""))

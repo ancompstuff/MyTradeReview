@@ -119,9 +119,9 @@ from the same entry share one review. Saving from the chart updates the grade,
 setup and tag, and appends the new notes to the saved notes. Existing individual
 contract reviews remain in the file; their distinct notes are combined until a
 shared entry review is saved. The most recently saved contract review supplies
-the initial grade, setup and tag. Previous/next trade navigation automatically
-saves changed review fields and new notes; if saving fails, the chart stays open.
-Closing a chart with unsaved edits still asks for confirmation.
+the initial grade, setup and tag. Previous/next trade navigation and closing the
+chart automatically save changed review fields and new notes; if saving fails,
+the chart stays open.
 
 The intended distinction is important:
 
