@@ -60,17 +60,16 @@ SETUPS = [
 
 MISTAKE_TAGS = [
     "",
-    "Good trade / no clear mistake",
+    "Seems OK. good result",
+    "Seems OK, bad result"
+    "WTF?",
     "Entry too early",
-    "Entry too late / chased",
-    "Against short-term trend",
-    "Poor location",
+    "Entry too late",
     "Stop too tight",
     "Stop too wide",
     "Took profit too early",
-    "Held loser too long",
-    "Rapid re-entry / overtrading",
-    "Revenge / impulse trade",
+    "Gave back profit",
+    "Re-entry",
     "Other",
 ]
 
