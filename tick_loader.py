@@ -108,6 +108,7 @@ def _load_bars(parquet: Path, t0: pd.Timestamp, t1: pd.Timestamp, bar_sec: int) 
                    min(price) AS Low,
                    last(price ORDER BY ts, seq) AS Close,
                    sum(qty) AS Qty,
+                   sum(price * qty) AS PriceQty,
                                        sum(CASE
                             WHEN lower(trim(aggressor)) IN ('comprador', 'buy')
                             THEN qty ELSE 0
@@ -139,9 +140,22 @@ def _load_bars(parquet: Path, t0: pd.Timestamp, t1: pd.Timestamp, bar_sec: int) 
     df["Close"] = df["Close"].ffill().bfill()
     for c in ("Open", "High", "Low"):
         df[c] = df[c].fillna(df["Close"])
-    for c in ("Qty", "BuyVol", "SellVol", "OtherVol", "Ticks"):
+    for c in ("Qty", "PriceQty", "BuyVol", "SellVol", "OtherVol", "Ticks"):
         df[c] = df[c].fillna(0)
     return df.reset_index()
+
+
+def _vwap_before(parquet: Path, t0: pd.Timestamp) -> tuple[float, float]:
+    con = duckdb.connect()
+    try:
+        price_qty, qty = con.execute(f"""
+            SELECT COALESCE(sum(price * qty), 0), COALESCE(sum(qty), 0)
+            FROM read_parquet('{_q(parquet)}')
+            WHERE ts >= ? AND ts < ?
+        """, [t0.normalize().to_pydatetime(), t0.to_pydatetime()]).fetchone()
+    finally:
+        con.close()
+    return float(price_qty), float(qty)
 
 
 def _cum_delta_before(parquet: Path, t0: pd.Timestamp) -> float:
@@ -192,6 +206,13 @@ def prepare_scalp_bars(parquet: Path, trade: pd.Series, tick_size: float):
     if bars.empty or bars["Ticks"].sum() == 0:
         raise ValueError(f"No ticks found around {entry:%d/%m/%Y %H:%M:%S}. "
                          "Does the tick file cover this day?")
+
+    prior_price_qty, prior_qty = _vwap_before(parquet, ctx_start)
+    days = bars["DateTime"].dt.normalize()
+    initial_day = days.eq(ctx_start.normalize())
+    cumulative_price_qty = bars["PriceQty"].groupby(days).cumsum() + initial_day * prior_price_qty
+    cumulative_qty = bars["Qty"].groupby(days).cumsum() + initial_day * prior_qty
+    bars["VWAP"] = cumulative_price_qty.div(cumulative_qty.replace(0, np.nan))
 
     bars["Delta"] = bars["BuyVol"] - bars["SellVol"]
     bars["CumDelta"] = _cum_delta_before(parquet, ctx_start) + bars["Delta"].cumsum()

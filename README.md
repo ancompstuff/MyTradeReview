@@ -74,6 +74,12 @@ Each chart is designed for a roughly 12 x 9 monitor window and shows:
 The price scale is deliberately kept tight around the visible candles so distant reference levels do not flatten the chart.
 
 On the tick-based scalp chart, exit details are displayed in a separate band above the price chart, with lines connecting them to their exit markers.
+The scalp chart also shows daily VWAP calculated from all available ticks since
+midnight, and a panel above aggressive volume with 14-bar RSI and Williams %R.
+Williams %R is shifted from -100..0 to 0..100 so both lines share the 20/80
+reference levels. These indicators use the scalp bar interval and need enough
+prior bars to warm up; VWAP depends on the tick file covering the session.
+The scalp price scale includes VWAP, even when it is far from the candles.
 
 Vertical grid lines are shared between the RSI, price and volume panels so candles, time marks and volume bars line up visually.
 
