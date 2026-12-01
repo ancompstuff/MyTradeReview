@@ -19,6 +19,38 @@ from test_trade_sources import order
 
 
 class TickDateTests(unittest.TestCase):
+    def test_scalp_vwap_uses_all_session_ticks_and_resets_each_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick_file = root / "ticks.csv"
+            tick_file.write_text(
+                "Ativo;Data;Hora;Comprador;Preço;Quantidade;Vendedor;Tipo\n"
+                "WINFUT;24/11/26;09:00:01;Buyer;100;2;Seller;Comprador\n"
+                "WINFUT;24/11/26;09:00:09;Buyer;110;1;Seller;Vendedor\n"
+                "WINFUT;24/11/26;09:00:09;Buyer;120;3;Seller;RLP\n"
+                "WINFUT;25/11/26;09:00:09;Buyer;200;2;Seller;Comprador\n",
+                encoding="latin-1",
+            )
+            with (patch.object(config, "TICK_CACHE_DIR", root / "cache"),
+                  patch.object(config, "SCALP_PRE_SEC", 1),
+                  patch.object(config, "SCALP_POST_SEC", 2),
+                  patch.object(config, "SCALP_CONTEXT_SEC", 1),
+                  patch.object(config, "SCALP_MIN_VIEW_SEC", 2)):
+                parquet = tick_loader.ensure_parquet(tick_file)
+                for date, expected in (("2026-11-24", 670 / 6), ("2026-11-25", 200)):
+                    entry = pd.Timestamp(f"{date} 09:00:09")
+                    trade = pd.Series({"EntryDT": entry, "ExitDT": entry})
+                    bars, _, _ = tick_loader.prepare_scalp_bars(parquet, trade, 1)
+                    at_tick = bars.loc[bars["DateTime"] == entry, "VWAP"].iloc[0]
+                    self.assertAlmostEqual(at_tick, expected)
+                    before_tick = bars.loc[bars["DateTime"] == entry - pd.Timedelta(seconds=1), "VWAP"].iloc[0]
+                    if date == "2026-11-24":
+                        self.assertEqual(before_tick, 100)
+                    else:
+                        self.assertTrue(pd.isna(before_tick))
+                    after_tick = bars.loc[bars["DateTime"] == entry + pd.Timedelta(seconds=1), "VWAP"].iloc[0]
+                    self.assertAlmostEqual(after_tick, expected)
+
     def test_tick_year_formats_rebuild_cache_and_support_review_charts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

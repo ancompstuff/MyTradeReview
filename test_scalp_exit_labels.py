@@ -5,10 +5,27 @@ import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.patches import ConnectionPatch
 
-from charting import create_scalp_figure, open_scalp_chart
+from charting import _scalp_oscillators, create_scalp_figure, open_scalp_chart
 
 
 class ScalpExitLabelTests(unittest.TestCase):
+    def test_oscillators_warm_up_without_looking_ahead(self):
+        closes = list(range(100, 120))
+        bars = pd.DataFrame({
+            "Close": closes, "High": [v + 1 for v in closes],
+            "Low": [v - 1 for v in closes], "Ticks": [0, 0] + [1] * 18,
+        })
+        result = _scalp_oscillators(bars)
+        self.assertTrue(result["RSI14"].iloc[:16].isna().all())
+        self.assertEqual(result["RSI14"].iloc[16], 100)
+        self.assertTrue(result["Williams14"].iloc[:15].isna().all())
+        self.assertAlmostEqual(result["Williams14"].iloc[15], 100 * 14 / 15)
+
+        bars["Close"] = bars["High"] = bars["Low"] = 100.0
+        flat = _scalp_oscillators(bars)
+        self.assertEqual(flat["RSI14"].iloc[-1], 50)
+        self.assertTrue(flat["Williams14"].isna().all())
+
     def test_exit_labels_stay_outside_price_chart(self):
         start = pd.Timestamp("2026-10-23 09:20:00")
         bars = pd.DataFrame({
@@ -18,6 +35,8 @@ class ScalpExitLabelTests(unittest.TestCase):
             "Low": [95.0] * 20,
             "Close": [101.0] * 20,
             "Qty": [10] * 20,
+            "Ticks": [1] * 20,
+            "VWAP": [100.0] * 20,
             "BuyVol": [6] * 20,
             "SellVol": [4] * 20,
             "Delta": [2] * 20,
@@ -55,11 +74,23 @@ class ScalpExitLabelTests(unittest.TestCase):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs)
 
         fig = figures[0]
-        self.assertEqual(fig.axes[5].get_ylabel(), "Effort - Result")
+        self.assertEqual(fig.axes[6].get_ylabel(), "Effort - Result")
         pdf_fig = create_scalp_figure(
             trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs
         )
-        self.assertEqual(pdf_fig.axes[4].get_ylabel(), "Effort - Result")
+        self.assertEqual(pdf_fig.axes[5].get_ylabel(), "Effort - Result")
+        for chart, price_idx in ((fig, 1), (pdf_fig, 0)):
+            price_ax = chart.axes[price_idx]
+            oscillator = chart.axes[price_idx + 1]
+            self.assertEqual(oscillator.get_ylabel(), "RSI / %R")
+            self.assertEqual(chart.axes[price_idx + 2].get_ylabel(), "Aggr vol")
+            self.assertEqual([line.get_label() for line in oscillator.lines[:2]],
+                             ["RSI 14", "Williams %R + 100"])
+            self.assertEqual([line.get_ydata()[0] for line in oscillator.lines[2:4]], [20, 80])
+            self.assertEqual(oscillator.lines[0].get_ydata()[-1], 50)
+            self.assertEqual(oscillator.lines[1].get_ydata()[-1], 60)
+            self.assertEqual(next(line for line in price_ax.lines if line.get_label() == "Daily VWAP")
+                             .get_ydata().tolist(), [100.0] * 20)
         labels, price = fig.axes[:2]
         self.assertEqual(len(labels.texts), 2)
         self.assertEqual(labels.texts[0].get_text(), "x4  09:20:06.389  105  (-80.00)")

@@ -981,6 +981,32 @@ def _effort_result(bars: pd.DataFrame, bar_sec: float) -> pd.Series:
     return (z_move - z_delta).clip(-4, 4).fillna(0.0)
 
 
+def _scalp_oscillators(bars: pd.DataFrame) -> pd.DataFrame:
+    # Ignore leading empty bars whose prices were backfilled from a later tick.
+    valid = bars["Ticks"].gt(0).cummax()
+    close = bars["Close"].where(valid)
+    delta = close.diff()
+    gains = delta.clip(lower=0).ewm(alpha=1 / RSI_PERIOD, adjust=False, min_periods=RSI_PERIOD).mean()
+    losses = (-delta.clip(upper=0)).ewm(alpha=1 / RSI_PERIOD, adjust=False, min_periods=RSI_PERIOD).mean()
+    rsi = 100 * gains.div(gains + losses)
+    rsi = rsi.mask((gains == 0) & (losses == 0), 50)
+    high = bars["High"].where(valid).rolling(RSI_PERIOD, min_periods=RSI_PERIOD).max()
+    low = bars["Low"].where(valid).rolling(RSI_PERIOD, min_periods=RSI_PERIOD).min()
+    williams = 100 * (close - low).div((high - low).replace(0, np.nan))
+    return bars.assign(RSI14=rsi, Williams14=williams)
+
+
+def _plot_scalp_oscillators(ax, x, bars):
+    ax.plot(x, bars["RSI14"], color="#7c3aed", linewidth=1.0, label="RSI 14")
+    ax.plot(x, bars["Williams14"], color="#d97706", linewidth=1.0, label="Williams %R + 100")
+    for level in (20, 80):
+        ax.axhline(level, color="#6b7280", linewidth=0.7, linestyle="--")
+    ax.set_ylim(0, 100)
+    ax.set_yticks([20, 80])
+    ax.set_ylabel("RSI / %R", fontsize=8)
+    ax.legend(loc="upper left", fontsize=7, ncol=2, framealpha=0.8)
+
+
 def _flow_summary_lines(bars: pd.DataFrame, trade: pd.Series, bar_sec: float):
     entry = pd.Timestamp(trade["EntryDT"])
     entry_bar = entry.floor(pd.Timedelta(seconds=bar_sec))
@@ -1020,7 +1046,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                         tick_size: float, group: pd.DataFrame | None = None):
     """Build a grouped scalp trade chart without creating a Tkinter window."""
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
-    bars = bars.assign(EffortResult=_effort_result(bars, bar_sec))
+    bars = _scalp_oscillators(bars.assign(EffortResult=_effort_result(bars, bar_sec)))
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
         raise ValueError("No tick data in the selected trade window.")
@@ -1044,13 +1070,14 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
              .reset_index().sort_values("first").reset_index(drop=True))
 
     fig = Figure(figsize=FIGSIZE, dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(6, 1, height_ratios=[9.0, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
+    gs = fig.add_gridspec(7, 1, height_ratios=[9.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
     ax = fig.add_subplot(gs[0])
-    axv = fig.add_subplot(gs[1], sharex=ax)
-    axd = fig.add_subplot(gs[2], sharex=ax)
-    axc = fig.add_subplot(gs[3], sharex=ax)
-    axe = fig.add_subplot(gs[4], sharex=ax)
-    axi = fig.add_subplot(gs[5])
+    axr = fig.add_subplot(gs[1], sharex=ax)
+    axv = fig.add_subplot(gs[2], sharex=ax)
+    axd = fig.add_subplot(gs[3], sharex=ax)
+    axc = fig.add_subplot(gs[4], sharex=ax)
+    axe = fig.add_subplot(gs[5], sharex=ax)
+    axi = fig.add_subplot(gs[6])
     axi.axis("off")
 
     n = len(v)
@@ -1068,6 +1095,10 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
         ax.add_patch(Rectangle((x[i] - w / 2, min(o, c)), w, max(abs(c - o), min_body),
                                facecolor="white" if c >= o else "black",
                                edgecolor="black", linewidth=0.5, zorder=3))
+
+    ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
+    ax.legend(loc="upper right", fontsize=8)
+    _plot_scalp_oscillators(axr, x, v)
 
     if config.SHOW_ABSORPTION_BANDS:
         for s, e in _runs(v["BullS"].values):
@@ -1094,6 +1125,9 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
 
     lo = min(float(v["Low"].min()), entry_px, float(exits["ExitPrice"].min()))
     hi = max(float(v["High"].max()), entry_px, float(exits["ExitPrice"].max()))
+    if v["VWAP"].notna().any():
+        lo = min(lo, float(v["VWAP"].min()))
+        hi = max(hi, float(v["VWAP"].max()))
     pad = max(hi - lo, tick_size) * 0.08
     ax.set_ylim(lo - pad - (hi - lo) * 0.22, hi + pad)
     ax.set_ylabel("Price")
@@ -1119,7 +1153,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     axe.set_ylim(-4, 4)
     axe.set_ylabel("Effort - Result", fontsize=8)
 
-    for a in (ax, axv, axd, axc, axe):
+    for a in (ax, axr, axv, axd, axc, axe):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
         for xx in exit_xs:
             a.axvline(xx, color="#111827", linewidth=0.7, linestyle=":")
@@ -1128,7 +1162,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
         a.grid(True, axis="x", alpha=0.11)
         a.margins(x=0.005)
         a.tick_params(axis="y", labelsize=8)
-    for a in (ax, axv, axd, axc):
+    for a in (ax, axr, axv, axd, axc):
         a.tick_params(labelbottom=False)
 
     step = max(1, int(round(15 / bar_sec)))
@@ -1172,7 +1206,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
                      has_previous: bool = False, has_next: bool = False,
                      position_text: str = "", group: pd.DataFrame | None = None):
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
-    bars = bars.assign(EffortResult=_effort_result(bars, bar_sec))
+    bars = _scalp_oscillators(bars.assign(EffortResult=_effort_result(bars, bar_sec)))
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
         messagebox.showerror("Chart error", "No tick data in the selected window.", parent=parent)
@@ -1205,14 +1239,15 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_text)
 
     fig = Figure(figsize=(14, 9.5), dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(7, 1, height_ratios=[0.4 * len(exits), 9.0, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
+    gs = fig.add_gridspec(8, 1, height_ratios=[0.4 * len(exits), 9.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
     ax_labels = fig.add_subplot(gs[0])
     ax = fig.add_subplot(gs[1])
-    axv = fig.add_subplot(gs[2], sharex=ax)
-    axd = fig.add_subplot(gs[3], sharex=ax)
-    axc = fig.add_subplot(gs[4], sharex=ax)
-    axe = fig.add_subplot(gs[5], sharex=ax)
-    axi = fig.add_subplot(gs[6])
+    axr = fig.add_subplot(gs[2], sharex=ax)
+    axv = fig.add_subplot(gs[3], sharex=ax)
+    axd = fig.add_subplot(gs[4], sharex=ax)
+    axc = fig.add_subplot(gs[5], sharex=ax)
+    axe = fig.add_subplot(gs[6], sharex=ax)
+    axi = fig.add_subplot(gs[7])
     axi.axis("off")
 
     n = len(v)
@@ -1230,6 +1265,9 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         ax.add_patch(Rectangle((x[i] - w / 2, min(o, c)), w, max(abs(c - o), min_body),
                                facecolor="white" if c >= o else "black",
                                edgecolor="black", linewidth=0.5, zorder=3))
+
+    vwap_line, = ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
+    _plot_scalp_oscillators(axr, x, v)
 
     if config.SHOW_ABSORPTION_BANDS:
         for s, e in _runs(v["BullS"].values):
@@ -1271,14 +1309,19 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
 
     lo = min(float(v["Low"].min()), entry_px, float(exits["ExitPrice"].min()))
     hi = max(float(v["High"].max()), entry_px, float(exits["ExitPrice"].max()))
+    if v["VWAP"].notna().any():
+        lo = min(lo, float(v["VWAP"].min()))
+        hi = max(hi, float(v["VWAP"].max()))
     pad = max(hi - lo, tick_size) * 0.08
     ax.set_ylim(lo - pad - (hi - lo) * 0.22, hi + pad)  # room below candles for volume
     ax.set_ylabel("Price")
+    legend_handles = [vwap_line]
     if config.SHOW_ABSORPTION_BANDS:
-        ax.legend(handles=[
+        legend_handles += [
             Patch(color="#0891b2", alpha=0.4, label="Selling absorbed (bullish)"),
             Patch(color="#c026d3", alpha=0.4, label="Buying absorbed (bearish)"),
-        ], loc="upper left", fontsize=8, framealpha=0.9)
+        ]
+    ax.legend(handles=legend_handles, loc="upper left", fontsize=8, framealpha=0.9)
 
     # Per-bar traded quantity along the bottom ~18% of the price panel.
     axq = ax.twinx()
@@ -1305,7 +1348,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         axe.set_ylim(-4, 4)
     axe.set_ylabel("Effort - Result", fontsize=8)
 
-    for a in (ax, axv, axd, axc, axe):
+    for a in (ax, axr, axv, axd, axc, axe):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
         for xx in exit_xs:
             a.axvline(xx, color="#111827", linewidth=0.7, linestyle=":")
@@ -1315,7 +1358,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         a.margins(x=0.005)
         a.tick_params(axis="y", labelsize=8)
 
-    for a in (ax, axv, axd, axc):
+    for a in (ax, axr, axv, axd, axc):
         a.tick_params(labelbottom=False)
 
     step = max(1, int(round(15 / bar_sec)))
