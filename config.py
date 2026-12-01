@@ -51,7 +51,7 @@ PROCESS_GRADES = [
 MISTAKE_TAGS = [
     "",
     "Seems OK. good result",
-    "Seems OK, bad result"
+    "Seems OK, bad result",
     "WTF?",
     "Entry too early",
     "Entry too late",
