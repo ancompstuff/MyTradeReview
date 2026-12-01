@@ -69,6 +69,7 @@ class ScalpExitLabelTests(unittest.TestCase):
 
         with (patch("charting.tk.Toplevel"),
               patch("charting._add_nav_bar"),
+              patch("charting._chart_area"),
               patch("charting.FigureCanvasTkAgg", side_effect=canvas_for),
               patch("charting.NavigationToolbar2Tk")):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs)

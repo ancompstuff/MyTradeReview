@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from data_loader import ALL_OPS_COLUMNS, load_trades
-from reviews import load_reviews, merge_reviews, save_review
+from reviews import load_reviews, merge_reviews, review_id, save_review
 
 
 def order(order_id, side, created, updated, price, fill_time=None):
@@ -111,6 +111,109 @@ class TradeSourceTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "Replay history excluded"):
             self.load(replay)
+
+    def test_grouped_reviews_preserve_legacy_notes_and_sources(self):
+        trades = pd.DataFrame([
+            {"trade_id": "leg1", "Source": "Simulator", "PositionId": "entry"},
+            {"trade_id": "leg2", "Source": "Simulator", "PositionId": "entry"},
+            {"trade_id": "leg3", "Source": "Replay", "PositionId": "entry"},
+        ])
+        path = Path(self.temp.name) / "reviews.csv"
+        save_review(path, "leg1", "A", "first", "old tag", "first note")
+        save_review(path, "leg2", "B", "second", "new tag", "second note")
+        reviews = load_reviews(path)
+        reviews.loc[reviews.trade_id == "leg1", "updated_at"] = "2026-01-01"
+        reviews.loc[reviews.trade_id == "leg2", "updated_at"] = "2026-01-02"
+        result = merge_reviews(trades, reviews).set_index("trade_id")
+        for leg in ("leg1", "leg2"):
+            self.assertEqual(result.loc[leg, "notes"], "first note\n\nsecond note")
+            self.assertEqual(result.loc[leg, "process_grade"], "B")
+            self.assertEqual(result.loc[leg, "setup"], "second")
+        self.assertEqual(result.loc["leg3", "notes"], "")
+
+        reviews.to_csv(path, index=False)
+        save_review(path, review_id(trades.iloc[1]), "C", "shared", "", "combined\n\nnew")
+        saved = load_reviews(path)
+        self.assertEqual(set(saved.trade_id), {"leg1", "leg2", review_id(trades.iloc[0])})
+        result = merge_reviews(trades, saved).set_index("trade_id")
+        self.assertEqual(result.loc["leg1", "notes"], "combined\n\nnew")
+        self.assertEqual(result.loc["leg2", "notes"], "combined\n\nnew")
+        self.assertEqual(result.loc["leg3", "notes"], "")
+
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
+    def test_chart_review_appends_notes_and_confirms_unsaved_edits(self):
+        import tkinter as tk
+        from tkinter import ttk
+        import app
+
+        day = "05/11/2026 "
+        trades, _ = self.load([
+            order("NELO.1", "C", day + "09:00:00", day + "09:00:01", "100"),
+            order("NELO.2", "V", day + "09:01:00", day + "09:01:01", "110"),
+        ])
+        second = trades.iloc[0].copy()
+        second["trade_id"] = "another-leg"
+        trades = pd.concat([trades, pd.DataFrame([second])], ignore_index=True)
+        path = Path(self.temp.name) / "reviews.csv"
+        save_review(path, trades.iloc[0].trade_id, "B - Acceptable", "setup", "", "earlier")
+        with patch.object(app.TradeReviewApp, "load_data"):
+            window = app.TradeReviewApp()
+        self.addCleanup(window.destroy)
+        for after_id in window.tk.call("after", "info"):
+            window.after_cancel(after_id)
+        window.withdraw()
+        window.reviews_file = path
+        window.trades = merge_reviews(trades, load_reviews(path))
+        window.trade_source_var.set("Simulator")
+        window.apply_filters()
+        window.tree.selection_set(trades.iloc[0].trade_id)
+
+        chart = tk.Toplevel(window)
+        body = ttk.Frame(chart)
+        body.pack()
+        window._add_chart_review_panel(chart, body, window.trades.iloc[0])
+        sidebar = body.winfo_children()[0]
+        toggle, panel = sidebar.winfo_children()
+        fields = panel.winfo_children()
+        saved_notes, new_notes = [field for field in fields if isinstance(field, tk.Text)]
+        grade = [field for field in fields if isinstance(field, ttk.Combobox)][0]
+        save_button = [field for field in fields if isinstance(field, ttk.Button)][0]
+        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier")
+
+        toggle.invoke()
+        self.assertFalse(panel.winfo_manager())
+        toggle.invoke()
+        self.assertTrue(panel.winfo_manager())
+        grade.set("A - Good process")
+        new_notes.insert("1.0", "new note")
+        with patch.object(app.messagebox, "askyesno", return_value=False):
+            self.assertFalse(chart.confirm_review_discard())
+        save_button.invoke()
+        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note")
+        self.assertTrue(chart.confirm_review_discard())
+        self.assertEqual(window.trades.notes.tolist(), ["earlier\n\nnew note"] * 2)
+        self.assertEqual(window.trades.process_grade.tolist(), ["A - Good process"] * 2)
+
+        new_notes.insert("1.0", "one more")
+        save_button.invoke()
+        self.assertEqual(window.trades.notes.tolist(), ["earlier\n\nnew note\n\none more"] * 2)
+        self.assertEqual(len(load_reviews(path)), 2)
+        chart.destroy()
+
+        from matplotlib.figure import Figure
+        window.markets = {"WIN": pd.DataFrame({"value": [1]})}
+        with patch("charting._create_group_trade_figure", return_value=Figure()):
+            window.open_selected_chart()
+        window.update()
+        chart = next(child for child in window.winfo_children() if isinstance(child, tk.Toplevel))
+        sidebar_panels = [
+            widget for body_frame in chart.winfo_children()
+            for sidebar in body_frame.winfo_children()
+            for widget in sidebar.winfo_children()
+            if isinstance(widget, ttk.LabelFrame) and widget.cget("text") == "Entry review"
+        ]
+        self.assertEqual(len(sidebar_panels), 1)
+        chart.destroy()
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_source_selector_scopes_reviews_statistics_charts_and_pdf(self):

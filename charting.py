@@ -512,7 +512,7 @@ def open_trade_chart(parent, market: pd.DataFrame, trade: pd.Series,
                      on_previous=None, on_next=None,
                      has_previous: bool = False, has_next: bool = False,
                      position_text: str = "",
-                     trade_group: pd.DataFrame | None = None):
+                     trade_group: pd.DataFrame | None = None, review_panel=None):
     try:
         if trade_group is not None and len(trade_group) > 1:
             fig = _create_group_trade_figure(market, trade, trade_group)
@@ -546,15 +546,13 @@ def open_trade_chart(parent, market: pd.DataFrame, trade: pd.Series,
     if not has_next:
         next_btn.state(["disabled"])
 
-    if on_previous is not None and has_previous:
-        win.bind("<Left>", lambda _e: on_previous(win))
-    if on_next is not None and has_next:
-        win.bind("<Right>", lambda _e: on_next(win))
+    _bind_navigation_keys(win, on_previous, on_next, has_previous, has_next)
 
-    canvas = FigureCanvasTkAgg(fig, master=win)
+    chart_area = _chart_area(win, review_panel)
+    canvas = FigureCanvasTkAgg(fig, master=chart_area)
     canvas.draw()
     canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-    toolbar = NavigationToolbar2Tk(canvas, win)
+    toolbar = NavigationToolbar2Tk(canvas, chart_area)
     toolbar.update()
     win.focus_set()
 
@@ -940,6 +938,27 @@ def _runs(mask):
     return out
 
 
+def _bind_navigation_keys(win, on_previous, on_next, has_previous, has_next):
+    def navigate(event, callback):
+        if event.widget.winfo_class() not in ("Entry", "TEntry", "TCombobox", "Text"):
+            callback(win)
+
+    if on_previous is not None and has_previous:
+        win.bind("<Left>", lambda event: navigate(event, on_previous))
+    if on_next is not None and has_next:
+        win.bind("<Right>", lambda event: navigate(event, on_next))
+
+
+def _chart_area(win, review_panel):
+    body = ttk.Frame(win)
+    body.pack(fill=tk.BOTH, expand=True)
+    if review_panel is not None:
+        review_panel(win, body)
+    chart = ttk.Frame(body)
+    chart.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    return chart
+
+
 def _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_text, noun="trade"):
     nav = ttk.Frame(win, padding=(8, 6))
     nav.pack(fill=tk.X)
@@ -957,10 +976,7 @@ def _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_tex
         next_btn.configure(command=lambda: on_next(win))
     if not has_next:
         next_btn.state(["disabled"])
-    if on_previous is not None and has_previous:
-        win.bind("<Left>", lambda _e: on_previous(win))
-    if on_next is not None and has_next:
-        win.bind("<Right>", lambda _e: on_next(win))
+    _bind_navigation_keys(win, on_previous, on_next, has_previous, has_next)
 
 
 def _effort_result(bars: pd.DataFrame, bar_sec: float) -> pd.Series:
@@ -1204,7 +1220,8 @@ def _add_scalp_exit_labels(ax, label_ax, exits: pd.DataFrame, root: str, xpos):
 def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, view_end,
                      tick_size: float, on_previous=None, on_next=None,
                      has_previous: bool = False, has_next: bool = False,
-                     position_text: str = "", group: pd.DataFrame | None = None):
+                     position_text: str = "", group: pd.DataFrame | None = None,
+                     review_panel=None):
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
     bars = _scalp_oscillators(bars.assign(EffortResult=_effort_result(bars, bar_sec)))
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
@@ -1389,8 +1406,9 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         axi.text(0.01, 0.40, "\n".join(lines), va="center", ha="left", fontsize=9.5, transform=axi.transAxes)
 
     fig.subplots_adjust(left=0.07, right=0.985, top=0.955, bottom=0.05)
-    canvas = FigureCanvasTkAgg(fig, master=win)
+    chart_area = _chart_area(win, review_panel)
+    canvas = FigureCanvasTkAgg(fig, master=chart_area)
     canvas.draw()
     canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-    NavigationToolbar2Tk(canvas, win).update()
+    NavigationToolbar2Tk(canvas, chart_area).update()
     win.focus_set()
