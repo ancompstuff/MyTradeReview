@@ -2,7 +2,6 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pandas as pd
@@ -22,7 +21,7 @@ class SettingsTests(unittest.TestCase):
                 window.withdraw()
                 window.reviews_file = Path(tmp) / "reviews.csv"
                 window.trades = pd.DataFrame([{"trade_id": "trade-1"}])
-                trade = SimpleNamespace(trade_id="trade-1")
+                trade = pd.Series({"trade_id": "trade-1"})
                 review = next(w for w in window.winfo_children() if isinstance(w, app.ttk.LabelFrame))
                 setup = next(w for w in review.winfo_children()
                              if isinstance(w, app.ttk.Combobox) and str(w.cget("textvariable")) == str(window.setup_var))

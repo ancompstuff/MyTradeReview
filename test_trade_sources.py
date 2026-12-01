@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
+import config
 from data_loader import ALL_OPS_COLUMNS, load_trades
 from reviews import load_reviews, merge_reviews, review_id, save_review
 
@@ -177,6 +178,9 @@ class TradeSourceTests(unittest.TestCase):
         fields = panel.winfo_children()
         saved_notes, new_notes = [field for field in fields if isinstance(field, tk.Text)]
         grade = [field for field in fields if isinstance(field, ttk.Combobox)][0]
+        setup = [field for field in fields if isinstance(field, ttk.Combobox)][1]
+        self.assertEqual(list(setup.cget("values")), config.SETUPS)
+        self.assertEqual(str(setup.cget("state")), "normal")
         save_button = [field for field in fields if isinstance(field, ttk.Button)][0]
         self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier")
 
