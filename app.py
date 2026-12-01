@@ -162,7 +162,7 @@ class TradeReviewApp(tk.Tk):
 
         ttk.Label(review, text="Setup:").grid(row=0, column=2, sticky="w")
         self.setup_var = tk.StringVar()
-        ttk.Entry(review, textvariable=self.setup_var, width=24).grid(row=0, column=3, sticky="ew", padx=(4, 14))
+        ttk.Combobox(review, textvariable=self.setup_var, values=config.SETUPS, width=24).grid(row=0, column=3, sticky="ew", padx=(4, 14))
 
         ttk.Label(review, text="Primary tag:").grid(row=0, column=4, sticky="w")
         self.tag_var = tk.StringVar()
@@ -386,14 +386,12 @@ class TradeReviewApp(tk.Tk):
         tag = tk.StringVar(value=trade.mistake_tag or "")
         for label, variable, values in (
             ("Grade", grade, config.PROCESS_GRADES),
-            ("Setup", setup, None),
+            ("Setup", setup, config.SETUPS),
             ("Primary tag", tag, config.MISTAKE_TAGS),
         ):
             ttk.Label(panel, text=label).pack(anchor=tk.W, pady=(5, 0))
-            if values is None:
-                widget = ttk.Entry(panel, textvariable=variable, width=24)
-            else:
-                widget = ttk.Combobox(panel, textvariable=variable, values=values, state="readonly", width=22)
+            widget = ttk.Combobox(panel, textvariable=variable, values=values,
+                                  state="normal" if label == "Setup" else "readonly", width=22)
             widget.pack(fill=tk.X)
 
         ttk.Label(panel, text="Saved notes").pack(anchor=tk.W, pady=(8, 0))

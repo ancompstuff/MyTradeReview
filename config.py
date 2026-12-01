@@ -48,6 +48,16 @@ PROCESS_GRADES = [
     "D - Poor process",
 ]
 
+SETUPS = [
+    "",
+    "Buy support",
+    "Sell resistance",
+    "Buy breakout",
+    "Sell breakout",
+    "Chasing",
+    "WTF?",
+]
+
 MISTAKE_TAGS = [
     "",
     "Seems OK. good result",

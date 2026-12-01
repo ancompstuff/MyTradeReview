@@ -103,6 +103,9 @@ For each entry you can save:
 - Primary mistake / behaviour tag
 - Notes
 
+Choose a setup from the dropdown or type a custom one. Edit `SETUPS` in
+`config.py` to change the dropdown choices, then restart the app.
+
 These reviews are stored separately in:
 
 ```text
