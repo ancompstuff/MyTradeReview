@@ -417,7 +417,7 @@ class TradeReviewApp(tk.Tk):
                     "The loaded trades or reviews file changed. Close this chart and open the trade again.",
                     parent=win,
                 )
-                return
+                return False
             saved = self._save_trade_review(
                 trade, grade.get(), setup.get(), tag.get(),
                 new_notes.get("1.0", "end-1c"), append_notes=True, parent=win,
@@ -426,6 +426,8 @@ class TradeReviewApp(tk.Tk):
                 display_notes(saved["notes"])
                 new_notes.delete("1.0", tk.END)
                 current[:] = [grade.get(), setup.get(), tag.get()]
+                return True
+            return False
 
         ttk.Button(panel, text="Save review", command=save).pack(fill=tk.X, pady=(8, 0))
 
@@ -439,14 +441,16 @@ class TradeReviewApp(tk.Tk):
 
         toggle.configure(command=toggle_panel)
 
+        def has_changes():
+            return ([grade.get(), setup.get(), tag.get()] != current
+                    or bool(new_notes.get("1.0", "end-1c").strip()))
+
         def confirm_discard():
-            changed = [grade.get(), setup.get(), tag.get()] != current
-            changed = changed or bool(new_notes.get("1.0", "end-1c").strip())
-            return not changed or messagebox.askyesno(
+            return not has_changes() or messagebox.askyesno(
                 "Unsaved review", "Discard unsaved review changes?", parent=win
             )
 
-        win.confirm_review_discard = confirm_discard
+        win.save_pending_review = lambda: not has_changes() or save()
         win.protocol("WM_DELETE_WINDOW", lambda: win.destroy() if confirm_discard() else None)
 
     def _chart_trade_ids_in_current_order(self):
@@ -469,7 +473,7 @@ class TradeReviewApp(tk.Tk):
         if idx < 0 or idx >= len(ids):
             return
 
-        if chart_window is not None and not chart_window.confirm_review_discard():
+        if chart_window is not None and not chart_window.save_pending_review():
             return
         next_id = ids[idx]
         self.tree.selection_set(next_id)
