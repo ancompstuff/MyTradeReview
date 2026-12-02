@@ -85,6 +85,7 @@ SCALP_POST_SEC = 60                # seconds shown after exit
 SCALP_MIN_VIEW_SEC = 45            # minimum seconds shown after entry
 SCALP_CONTEXT_SEC = 900            # extra history used only to calibrate thresholds
 SCALP_BAR_SEC = 1                  # bar size in seconds
+TRADE_REFERENCE_BAR_SEC = 15       # trade-chart indicator timeframe; supported: 1, 15, 60
 
 # Absorption heuristics (tune these)
 ABS_SHORT_SEC = 5

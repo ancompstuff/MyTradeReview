@@ -394,21 +394,11 @@ class TradeReviewApp(tk.Tk):
                                   state="normal" if label == "Setup" else "readonly", width=22)
             widget.pack(fill=tk.X)
 
-        ttk.Label(panel, text="Saved notes").pack(anchor=tk.W, pady=(8, 0))
-        saved_notes = tk.Text(panel, width=24, height=8, wrap="word", state=tk.DISABLED)
-        saved_notes.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(panel, text="Add notes").pack(anchor=tk.W, pady=(8, 0))
-        new_notes = tk.Text(panel, width=24, height=6, wrap="word")
-        new_notes.pack(fill=tk.BOTH, expand=True)
-        current = [grade.get(), setup.get(), tag.get()]
-
-        def display_notes(value):
-            saved_notes.configure(state=tk.NORMAL)
-            saved_notes.delete("1.0", tk.END)
-            saved_notes.insert("1.0", value)
-            saved_notes.configure(state=tk.DISABLED)
-
-        display_notes(trade.notes or "")
+        ttk.Label(panel, text="Notes").pack(anchor=tk.W, pady=(8, 0))
+        notes = tk.Text(panel, width=24, height=12, wrap="word")
+        notes.pack(fill=tk.BOTH, expand=True)
+        notes.insert("1.0", trade.notes or "")
+        current = [grade.get(), setup.get(), tag.get(), trade.notes or ""]
 
         def save():
             if self.reviews_file != reviews_file or not self.trades.trade_id.eq(trade.trade_id).any():
@@ -420,12 +410,12 @@ class TradeReviewApp(tk.Tk):
                 return False
             saved = self._save_trade_review(
                 trade, grade.get(), setup.get(), tag.get(),
-                new_notes.get("1.0", "end-1c"), append_notes=True, parent=win,
+                notes.get("1.0", "end-1c"), parent=win,
             )
             if saved is not None:
-                display_notes(saved["notes"])
-                new_notes.delete("1.0", tk.END)
-                current[:] = [grade.get(), setup.get(), tag.get()]
+                notes.delete("1.0", tk.END)
+                notes.insert("1.0", saved["notes"])
+                current[:] = [grade.get(), setup.get(), tag.get(), saved["notes"]]
                 return True
             return False
 
@@ -442,8 +432,8 @@ class TradeReviewApp(tk.Tk):
         toggle.configure(command=toggle_panel)
 
         def has_changes():
-            return ([grade.get(), setup.get(), tag.get()] != current
-                    or bool(new_notes.get("1.0", "end-1c").strip()))
+            return ([grade.get(), setup.get(), tag.get()] != current[:3]
+                    or notes.get("1.0", "end-1c") != current[3])
 
         win.save_pending_review = lambda: not has_changes() or save()
         win.protocol("WM_DELETE_WINDOW", lambda: win.destroy() if win.save_pending_review() else None)
@@ -671,14 +661,10 @@ class TradeReviewApp(tk.Tk):
             self.notes.get("1.0", "end-1c"), parent=self,
         )
 
-    def _save_trade_review(self, trade, grade, setup, tag, notes, *, append_notes=False, parent):
+    def _save_trade_review(self, trade, grade, setup, tag, notes, *, parent):
         base_cols = [c for c in self.trades.columns if c not in ["process_grade", "setup", "mistake_tag", "notes", "updated_at"]]
         base = self.trades[base_cols].copy()
         try:
-            if append_notes:
-                latest = merge_reviews(base, load_reviews(self.reviews_file))
-                existing = latest.loc[latest.trade_id == trade.trade_id, "notes"].iloc[0]
-                notes = "\n\n".join(part for part in (existing.strip(), notes.strip()) if part)
             save_review(self.reviews_file, review_id(trade), grade, setup, tag, notes)
             self.reviews = load_reviews(self.reviews_file)
         except (OSError, UnicodeError, pd.errors.ParserError, ValueError) as exc:
