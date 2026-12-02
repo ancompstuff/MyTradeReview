@@ -7,7 +7,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.patches import ConnectionPatch
 
 import config
-from charting import _scalp_oscillators, create_scalp_figure, open_scalp_chart
+from charting import _flow_state, _scalp_oscillators, create_scalp_figure, open_scalp_chart
 
 
 class ScalpExitLabelTests(unittest.TestCase):
@@ -69,6 +69,21 @@ class ScalpExitLabelTests(unittest.TestCase):
         for text in flow_fig.texts:
             if text.get_text().startswith("Delta before entry:"):
                 self.assertTrue(all(not box.overlaps(text.get_window_extent(renderer)) for box in boxes))
+
+    def test_flow_state_separates_confirmed_and_absorbed_flow(self):
+        n = 120
+        delta = [(-1) ** i * 2 for i in range(n)]
+        close = [100.0] * n
+        for i in range(60, 80):
+            delta[i], close[i] = 30, 100 + (i - 59) * 0.5   # buying, price rising
+        for i in range(90, 110):
+            delta[i], close[i] = 30, close[89] if i > 90 else close[i]  # buying, price stuck
+        for i in range(90, n):
+            close[i] = close[79]
+        bars = pd.DataFrame({"Delta": delta, "Close": close, "Open": close})
+        state = _flow_state(bars, 1.0)
+        self.assertEqual(state.iloc[75], 1)
+        self.assertIn(state.iloc[105], (2,))
 
     def test_oscillators_warm_up_without_looking_ahead(self):
         closes = list(range(100, 120))
@@ -136,11 +151,11 @@ class ScalpExitLabelTests(unittest.TestCase):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs)
 
         fig = figures[0]
-        self.assertEqual(fig.axes[6].get_ylabel(), "Effort - Result")
+        self.assertEqual(fig.axes[6].get_ylabel(), "Flow vs price")
         pdf_fig = create_scalp_figure(
             trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs
         )
-        self.assertEqual(pdf_fig.axes[5].get_ylabel(), "Effort - Result")
+        self.assertEqual(pdf_fig.axes[5].get_ylabel(), "Flow vs price")
         for chart, price_idx in ((fig, 1), (pdf_fig, 0)):
             price_ax = chart.axes[price_idx]
             oscillator = chart.axes[price_idx + 1]

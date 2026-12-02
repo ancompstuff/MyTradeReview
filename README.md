@@ -82,6 +82,7 @@ Williams %R is shifted from -100..0 to 0..100 so both lines share the 20/80
 reference levels. These indicators use the scalp bar interval and need enough
 prior bars to warm up; VWAP depends on the tick file covering the session.
 The scalp price scale includes VWAP, even when it is far from the candles.
+The bottom "Flow vs price" panel shows who is aggressive (Buy/Sell) and whether price followed: green/red = price moved with the flow, magenta = buying absorbed (bearish), cyan = selling absorbed (bullish), blank = no clear flow (`config.FLOW_MIN_Z`).
 
 Vertical grid lines are shared between the RSI, price and volume panels so candles, time marks and volume bars line up visually.
 

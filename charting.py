@@ -980,22 +980,49 @@ def _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_tex
     _bind_navigation_keys(win, on_previous, on_next, has_previous, has_next)
 
 
-def _effort_result(bars: pd.DataFrame, bar_sec: float) -> pd.Series:
-    """Effort (net aggressive delta) vs result (price move) over a rolling window.
+FLOW_COLORS = {1: "#15803d", -1: "#b91c1c", 2: "#c026d3", -2: "#0891b2"}
 
-    Both are divided by their own rolling std, so the output is in "sigmas":
-      > 0  price moved MORE than the flow explains (easy move / opposite side absorbed -> bullish)
-      < 0  price moved LESS (or opposite) than the flow explains (effort absorbed -> bearish)
-    Strongly negative while delta is positive = buyers are being absorbed;
-    strongly positive while delta is negative = sellers are being absorbed.
+
+def _flow_state(bars: pd.DataFrame, bar_sec: float) -> pd.Series:
+    """Classify aggressive flow against price over a rolling window.
+
+    +1 buyers dominate and price rose (confirmed)   -1 sellers dominate and price fell (confirmed)
+    +2 buyers dominate but price did NOT rise (absorbed, bearish)
+    -2 sellers dominate but price did NOT fall (absorbed, bullish)
+     0 no clear flow (net delta below FLOW_MIN_Z standard deviations)
     """
     n = max(1, round(config.EFFORT_WINDOW_SEC / bar_sec))
     norm = max(n * 2, round(config.EFFORT_NORM_SEC / bar_sec))
     delta = bars["Delta"].rolling(n, min_periods=1).sum()
     move = bars["Close"] - bars["Close"].shift(n).fillna(bars["Open"].iloc[0])
-    z_delta = delta / delta.rolling(norm, min_periods=n).std().replace(0, np.nan)
-    z_move = move / move.rolling(norm, min_periods=n).std().replace(0, np.nan)
-    return (z_move - z_delta).clip(-4, 4).fillna(0.0)
+    z_delta = (delta / delta.rolling(norm, min_periods=n).std().replace(0, np.nan)).fillna(0.0)
+    z_move = (move / move.rolling(norm, min_periods=n).std().replace(0, np.nan)).fillna(0.0)
+    thr = config.FLOW_MIN_Z
+    buy, sell = z_delta >= thr, z_delta <= -thr
+    state = pd.Series(0, index=bars.index)
+    state[buy & (z_move >= thr)] = 1
+    state[buy & (z_move < thr)] = 2
+    state[sell & (z_move <= -thr)] = -1
+    state[sell & (z_move > -thr)] = -2
+    return state
+
+
+def _plot_flow_state(ax, x, state) -> None:
+    state = np.asarray(state)
+    ax.axhline(0, color="#374151", linewidth=0.6)
+    heights = np.where(state > 0, 1, np.where(state < 0, -1, 0))
+    colors = [FLOW_COLORS.get(int(s), "#9ca3af") for s in state]
+    ax.bar(x, heights, width=0.85, color=colors)
+    ax.set_ylim(-1.4, 1.4)
+    ax.set_yticks([-1, 0, 1])
+    ax.set_yticklabels(["Sell", "", "Buy"], fontsize=7)
+    ax.set_ylabel("Flow vs price", fontsize=8)
+    ax.legend(handles=[
+        Patch(color=FLOW_COLORS[1], label="Buying, price up"),
+        Patch(color=FLOW_COLORS[-1], label="Selling, price down"),
+        Patch(color=FLOW_COLORS[2], label="Buying absorbed"),
+        Patch(color=FLOW_COLORS[-2], label="Selling absorbed"),
+    ], loc="upper left", ncol=4, fontsize=6, framealpha=0.8, handlelength=1)
 
 
 def _scalp_oscillators(bars: pd.DataFrame) -> pd.DataFrame:
@@ -1089,7 +1116,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                         tick_size: float, group: pd.DataFrame | None = None):
     """Build a grouped scalp trade chart without creating a Tkinter window."""
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
-    bars = _scalp_oscillators(bars.assign(EffortResult=_effort_result(bars, bar_sec)))
+    bars = _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
         raise ValueError("No tick data in the selected trade window.")
@@ -1189,12 +1216,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     axc.plot(x, v["CumDelta"], color="#2563eb", linewidth=1.0)
     axc.axhline(0, color="#374151", linewidth=0.6)
     axc.set_ylabel("Cum delta", fontsize=8)
-    axe.plot(x, v["EffortResult"], color="#111827", linewidth=1.0)
-    axe.axhline(0, color="#374151", linewidth=0.6)
-    axe.axhspan(-4, -1.0, color="#b91c1c", alpha=0.08)
-    axe.axhspan(1.0, 4, color="#15803d", alpha=0.08)
-    axe.set_ylim(-4, 4)
-    axe.set_ylabel("Effort - Result", fontsize=8)
+    _plot_flow_state(axe, x, v["FlowState"])
 
     for a in (ax, axr, axv, axd, axc, axe):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
@@ -1250,7 +1272,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
                      position_text: str = "", group: pd.DataFrame | None = None,
                      review_panel=None):
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
-    bars = _scalp_oscillators(bars.assign(EffortResult=_effort_result(bars, bar_sec)))
+    bars = _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
         messagebox.showerror("Chart error", "No tick data in the selected window.", parent=parent)
@@ -1383,12 +1405,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     axc.plot(x, v["CumDelta"], color="#2563eb", linewidth=1.4)
     axc.set_ylabel("Cum delta", fontsize=8)
 
-    axe.axhline(0, color="#374151", linewidth=0.6)
-    if config.SHOW_EFFORT_RESULT:
-        er = v["EffortResult"].values
-        axe.bar(x, er, width=0.85, color=np.where(er >= 0, "#15803d", "#b91c1c"))
-        axe.set_ylim(-4, 4)
-    axe.set_ylabel("Effort - Result", fontsize=8)
+    _plot_flow_state(axe, x, v["FlowState"])
 
     for a in (ax, axr, axv, axd, axc, axe):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
