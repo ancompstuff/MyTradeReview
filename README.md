@@ -77,7 +77,9 @@ The Bollinger Bands use the 20-bar rolling close average and standard deviation;
 
 The full-day overview chart also displays the same Bollinger Bands around price.
 
-On the tick-based scalp chart, exit details are displayed in a separate band above the price chart, with lines connecting them to their exit markers.
+On the interactive tick-based scalp chart, the entry and exit details are
+displayed in a separate band above price, with lines connecting them to their
+markers. Exit boxes are placed to the right of the entry and wrap as needed.
 Time labels on the interactive scalp chart are angled and adapt to the available
 width when the chart is resized or zoomed.
 The scalp chart also shows daily VWAP calculated from all available ticks since

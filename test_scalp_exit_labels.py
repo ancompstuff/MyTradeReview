@@ -76,7 +76,7 @@ class ScalpExitLabelTests(unittest.TestCase):
                 open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=n), 1.0, group=legs)
 
         fig = figures[0]
-        entry_label = next(text for text in fig.axes[1].texts
+        entry_label = next(text for text in fig.axes[0].texts
                            if text.get_text().startswith("ENTRY "))
         self.assertIn("Avg range 10s: 10.0 pts   Vol percentile: 50",
                       entry_label.get_text())
@@ -189,9 +189,15 @@ class ScalpExitLabelTests(unittest.TestCase):
               patch("charting.FigureCanvasTkAgg", side_effect=canvas_for),
               patch("charting.NavigationToolbar2Tk")):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs)
+            many_legs = pd.DataFrame([trade.copy() for _ in range(12)])
+            for i in range(len(many_legs)):
+                many_legs.loc[i, "ExitDT"] = start + pd.Timedelta(seconds=6 + i)
+                many_legs.loc[i, "ExitPrice"] = 95.0 + i
+                many_legs.loc[i, "PL"] = i - 6
+            open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=many_legs)
 
         fig = figures[0]
-        entry_label = next(text for text in fig.axes[1].texts
+        entry_label = next(text for text in fig.axes[0].texts
                            if text.get_text().startswith("ENTRY "))
         self.assertIn("Avg range 10s: N/A   Vol percentile: N/A",
                       entry_label.get_text())
@@ -218,21 +224,54 @@ class ScalpExitLabelTests(unittest.TestCase):
             self.assertEqual(next(line for line in price_ax.lines if line.get_label() == "Daily VWAP")
                              .get_ydata().tolist(), [100.0] * 20)
         labels, price = fig.axes[:2]
-        self.assertEqual(len(labels.texts), 2)
-        self.assertEqual(labels.texts[0].get_text(), "x4  09:20:06.389  105  (-80.00)")
-        self.assertEqual(labels.texts[1].get_text(), "09:20:07.389  95  (+20.00)")
+        self.assertEqual(len(labels.texts), 3)
+        self.assertEqual(labels.texts[1].get_text(), "x4  09:20:06.389  105  (-80.00)")
+        self.assertEqual(labels.texts[2].get_text(), "09:20:07.389  95  (+20.00)")
         connectors = [artist for artist in price.get_children() if isinstance(artist, ConnectionPatch)]
-        self.assertEqual([c.xy2 for c in connectors], [(6.389, 105.0), (7.389, 95.0)])
+        self.assertEqual([c.xy2 for c in connectors], [(5.0, 100.0), (6.389, 105.0), (7.389, 95.0)])
 
         for size in ((14, 9.5), (10, 7)):
             fig.set_size_inches(*size)
             price.set_ylim(94, 106)
             fig.canvas.draw()
             renderer = fig.canvas.get_renderer()
-            for text in labels.texts:
-                self.assertGreater(text.get_bbox_patch().get_window_extent(renderer).y0, price.bbox.y1)
-                self.assertTrue(text.get_clip_on())
-                self.assertTrue(text.get_bbox_patch().get_clip_on())
+            boxes = [text.get_bbox_patch().get_window_extent(renderer) for text in labels.texts]
+            for box in boxes:
+                self.assertGreater(box.y0, price.bbox.y1)
+                self.assertGreaterEqual(box.x0, labels.bbox.x0)
+                self.assertLessEqual(box.x1, labels.bbox.x1)
+            for i, box in enumerate(boxes):
+                self.assertTrue(all(not box.overlaps(other) for other in boxes[i + 1:]))
+            self.assertGreater(boxes[1].x0, boxes[0].x1)
+            self.assertAlmostEqual(boxes[1].y1, boxes[2].y1, delta=1)
+            self.assertEqual(entry_label.get_fontweight(), "bold")
+
+        many_fig = figures[1]
+        many_labels, many_price = many_fig.axes[:2]
+        self.assertEqual(len(many_labels.texts), 13)
+        many_connectors = [artist for artist in many_price.get_children()
+                           if isinstance(artist, ConnectionPatch)]
+        self.assertEqual([c.xy2 for c in many_connectors],
+                         [(5.0, 100.0)] + [(float(6 + i), 95.0 + i) for i in range(12)])
+        for size in ((14, 9.5), (10, 7), (7, 7)):
+            many_fig.set_size_inches(*size)
+            many_fig.canvas.draw()
+            renderer = many_fig.canvas.get_renderer()
+            boxes = [text.get_bbox_patch().get_window_extent(renderer) for text in many_labels.texts]
+            for box in boxes:
+                self.assertGreaterEqual(box.x0, many_labels.bbox.x0)
+                self.assertLessEqual(box.x1, many_labels.bbox.x1)
+                self.assertGreaterEqual(box.y0, many_labels.bbox.y0)
+                self.assertLessEqual(box.y1, many_labels.bbox.y1)
+                self.assertGreater(box.y0, many_price.bbox.y1)
+            for i, box in enumerate(boxes):
+                self.assertTrue(all(not box.overlaps(other) for other in boxes[i + 1:]))
+            self.assertTrue(all(box.x0 > boxes[0].x1 for box in boxes[1:]))
+            self.assertGreater(len({round(box.y1) for box in boxes[1:]}), 1)
+            for box, connector in zip(boxes, many_connectors):
+                x, y = many_labels.transAxes.transform(connector.xy1)
+                self.assertAlmostEqual(x, (box.x0 + box.x1) / 2, delta=1)
+                self.assertAlmostEqual(y, box.y0, delta=1)
 
 
 if __name__ == "__main__":
