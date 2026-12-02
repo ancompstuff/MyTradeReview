@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from matplotlib.figure import Figure
+from matplotlib.artist import Artist
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.patches import Rectangle, Patch, ConnectionPatch
 from matplotlib.ticker import FuncFormatter, Locator, MaxNLocator
@@ -1315,28 +1316,99 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     return fig
 
 
-def _add_scalp_exit_labels(ax, label_ax, exits: pd.DataFrame, root: str, xpos):
+class _ScalpLabelLayout(Artist):
+    """Lay out the label band before axes render, using current window dimensions."""
+
+    def __init__(self, fig, grid, axes, labels, connectors):
+        super().__init__()
+        self.fig = fig
+        self.grid = grid
+        self.panel_axes = axes
+        self.labels = labels
+        self.connectors = connectors
+        self.set_zorder(-10)
+        self.set_in_layout(False)
+
+    def draw(self, renderer):
+        label_ax = self.panel_axes[0]
+        width = label_ax.bbox.width
+        gap = renderer.points_to_pixels(6)
+        padding = [renderer.points_to_pixels(text.get_fontsize() * pad)
+                   for text, pad in self.labels]
+        sizes = [
+            (text.get_window_extent(renderer).width + 2 * pad,
+             text.get_window_extent(renderer).height + 2 * pad)
+            for (text, _), pad in zip(self.labels, padding)
+        ]
+        entry_width, entry_height = sizes[0]
+        right_start = gap + entry_width + gap
+        row_x = right_start
+        row_y = gap
+        row_height = 0.0
+        positions = [(gap, gap)]
+
+        for box_width, box_height in sizes[1:]:
+            if row_x + box_width + gap > width:
+                if row_height:
+                    row_y += row_height + gap
+                elif row_y == gap:
+                    row_y += entry_height + gap
+                row_x = right_start if right_start + box_width + gap <= width else gap
+                row_height = 0.0
+            positions.append((row_x, row_y))
+            row_x += box_width + gap
+            row_height = max(row_height, box_height)
+
+        height = max(gap + entry_height, row_y + row_height) + gap
+        params = self.grid.get_subplot_params(self.fig)
+        rows = len(self.panel_axes)
+        available = ((params.top - params.bottom) * self.fig.bbox.height
+                     * rows / (rows + params.hspace * (rows - 1)))
+        height = min(height, available * 0.8)
+        other_ratios = list(self.grid.get_height_ratios()[1:])
+        ratios = [height * sum(other_ratios) / (available - height), *other_ratios]
+        self.grid.set_height_ratios(ratios)
+        for i, axis in enumerate(self.panel_axes):
+            axis.set_position(self.grid[i].get_position(self.fig))
+
+        for ((text, _), connector, (left, top), (box_width, box_height), pad) in zip(
+                self.labels, self.connectors, positions, sizes, padding):
+            text.set_position(((left + pad) / width, 1 - (top + pad) / height))
+            connector.xy1 = ((left + box_width / 2) / width, 1 - (top + box_height) / height)
+
+
+def _add_scalp_trade_labels(fig, grid, axes, exits, root, xpos, entry_text, entry_dt, entry_px, entry_color):
+    label_ax, ax = axes[:2]
     label_ax.set_axis_off()
     label_ax.set_zorder(2)
-    for k, e in exits.iterrows():
+    labels = []
+    connectors = []
+
+    def add_label(label, color, size, pad, target, bold=False):
+        text = label_ax.text(
+            0, 1, label, transform=label_ax.transAxes, ha="left", va="top",
+            fontsize=size, fontweight="bold" if bold else "normal",
+            color="#111827",
+            bbox=dict(boxstyle=f"round,pad={pad}", fc="white", ec=color, alpha=0.95),
+        )
+        connector = ConnectionPatch(
+            xyA=(0, 0), coordsA=label_ax.transAxes, xyB=target, coordsB=ax.transData,
+            arrowstyle="-", linewidth=1.0 if bold else 0.8, color=color, zorder=8,
+        )
+        ax.add_artist(connector)
+        labels.append((text, pad))
+        connectors.append(connector)
+
+    add_label(entry_text, entry_color, 9, 0.25, (xpos(entry_dt), entry_px), bold=True)
+    for _, e in exits.iterrows():
         pl = float(e["pl"])
         color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
         px = float(e["ExitPrice"])
         cnt = f"x{int(e['n'])}  " if e["n"] > 1 else ""
         label = f"{cnt}{_ts_ms(e['first'])}  {_price_fmt(root, px)}  ({pl:+.2f})"
-        y = 1 - (k + 0.5) / len(exits)
-        text = label_ax.text(
-            0.01, y, label, transform=label_ax.transAxes, ha="left", va="center",
-            fontsize=8, color="#111827", clip_on=True,
-            bbox=dict(boxstyle="round,pad=0.2", fc="white", ec=color, alpha=0.95),
-        )
-        text.get_bbox_patch().set_clip_on(True)
-        text.get_bbox_patch().set_clip_path(label_ax.patch)
-        ax.add_artist(ConnectionPatch(
-            xyA=(0.01, y), coordsA=label_ax.transAxes,
-            xyB=(xpos(e["first"]), px), coordsB=ax.transData,
-            patchA=text.get_bbox_patch(), arrowstyle="-", linewidth=0.8, color=color, zorder=8,
-        ))
+        add_label(label, color, 8, 0.2, (xpos(e["first"]), px))
+
+    fig.add_artist(_ScalpLabelLayout(fig, grid, axes, labels, connectors))
 
 
 def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, view_end,
@@ -1380,7 +1452,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_text)
 
     fig = Figure(figsize=(14, 9.5), dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(7, 1, height_ratios=[0.4 * len(exits), 9.0, 1.5, 1.0, 1.0, 1.0, 1.0], hspace=0.04)
+    gs = fig.add_gridspec(7, 1, height_ratios=[0.8, 9.0, 1.5, 1.0, 1.0, 1.0, 1.0], hspace=0.04)
     ax_labels = fig.add_subplot(gs[0])
     ax = fig.add_subplot(gs[1])
     axr = fig.add_subplot(gs[2], sharex=ax)
@@ -1435,20 +1507,16 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         ax.plot([ex, xx], [entry_px, px], color=col, linewidth=1.8, zorder=5)
         ax.scatter([xx], [px], s=75, marker="X", color="#111827", edgecolor="white", linewidth=0.6, zorder=6)
 
-    _add_scalp_exit_labels(ax, ax_labels, exits, root, xpos)
-
     ax.scatter([ex], [entry_px], s=130, marker="^" if long_trade else "v",
                color=entry_color, edgecolor="black", linewidth=0.7, zorder=7)
-    entry_on_left = ex < n / 2
-    ax.annotate(
+    entry_text = (
         f"ENTRY {_ts_ms(entry_dt)}  {_price_fmt(root, entry_px)}"
         + (f"   ({n_legs} contracts)" if n_legs > 1 else "")
-        + f"\n{_entry_volatility_text(bars, entry_dt, bar_sec)}",
-        xy=(ex, entry_px), xytext=(12 if entry_on_left else -12, 30 if long_trade else -30),
-        textcoords="offset points", ha="left" if entry_on_left else "right",
-        fontsize=9, fontweight="bold",
-        bbox=dict(boxstyle="round,pad=0.25", fc="white", ec=entry_color, lw=1.3),
-        arrowprops=dict(arrowstyle="->", lw=1.0, color=entry_color), zorder=9
+        + f"\n{_entry_volatility_text(bars, entry_dt, bar_sec)}"
+    )
+    _add_scalp_trade_labels(
+        fig, gs, (ax_labels, ax, axr, axv, axd, axc, axe), exits, root, xpos,
+        entry_text, entry_dt, entry_px, entry_color,
     )
 
     lo = min(float(v["Low"].min()), entry_px, float(exits["ExitPrice"].min()))
