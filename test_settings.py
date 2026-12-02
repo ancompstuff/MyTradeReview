@@ -109,9 +109,10 @@ class SettingsTests(unittest.TestCase):
                     })
                     pdf_path = str(pdf_dir / "review.pdf")
                     with (patch.object(app.filedialog, "asksaveasfilename", return_value=pdf_path) as dialog,
-                          patch("pdf_export.generate_daily_trade_pdf", return_value=(pdf_path, [])),
+                          patch("pdf_export.generate_daily_trade_pdf", return_value=(pdf_path, [])) as generate_pdf,
                           patch.object(app.messagebox, "showinfo")):
                         window.export_day_pdf()
+                        self.assertFalse(generate_pdf.call_args.kwargs["include_review_data"])
 
                         def load_picker():
                             for top in window.winfo_children():
@@ -128,6 +129,10 @@ class SettingsTests(unittest.TestCase):
                         self.assertEqual(file_picker._load_last()["pdf_output_dir"], str(pdf_dir))
                         window.export_day_pdf()
                         self.assertEqual(dialog.call_args.kwargs["initialdir"], str(pdf_dir))
+                        window.export_reviewed_charts()
+                        self.assertTrue(generate_pdf.call_args.kwargs["include_review_data"])
+                        self.assertEqual(dialog.call_args.kwargs["initialfile"],
+                                         "2026-11-24 - Simulator Reviewed Charts.pdf")
                 finally:
                     window.destroy()
 

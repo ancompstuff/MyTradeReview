@@ -68,6 +68,7 @@ class TradeReviewApp(tk.Tk):
         ttk.Button(top, text="Show stats", command=self.show_stats).pack(side=tk.RIGHT, padx=3)
         ttk.Button(top, text="Open selected chart", command=self.open_selected_chart).pack(side=tk.RIGHT, padx=3)
         ttk.Button(top, text="Open day chart", command=self.open_day_chart).pack(side=tk.RIGHT, padx=3)
+        ttk.Button(top, text="Export reviewed charts", command=self.export_reviewed_charts).pack(side=tk.RIGHT, padx=3)
         ttk.Button(top, text="Export day PDF", command=self.export_day_pdf).pack(side=tk.RIGHT, padx=3)
 
         filters = ttk.Frame(self, padding=(8, 2, 8, 8))
@@ -549,20 +550,33 @@ class TradeReviewApp(tk.Tk):
             self.day_var.set(values[-1])
 
     def export_day_pdf(self):
+        self._export_day_pdf(include_review_data=False)
+
+    def export_reviewed_charts(self):
+        self._export_day_pdf(include_review_data=True)
+
+    def _export_day_pdf(self, *, include_review_data):
         day_text = self.day_var.get()
         values = self._day_values()
         if not day_text or day_text not in values:
             messagebox.showinfo("Select a day", "Choose a day in the Day dropdown first.")
             return
 
+        if include_review_data:
+            for chart in self.winfo_children():
+                save_pending_review = vars(chart).get("save_pending_review")
+                if save_pending_review is not None and not save_pending_review():
+                    return
+
         session_date = datetime.strptime(day_text, "%d/%m/%Y").date()
-        default_name = f"{session_date:%Y-%m-%d} - {self.trade_source_var.get()} Daily Review.pdf"
+        report_name = "Reviewed Charts" if include_review_data else "Daily Review"
+        default_name = f"{session_date:%Y-%m-%d} - {self.trade_source_var.get()} {report_name}.pdf"
         from file_picker import _load_last, _save_last
         last = _load_last()
         last_pdf_dir = last.get("pdf_output_dir", str(config.OUTPUT_DIR))
         pdf_path = filedialog.asksaveasfilename(
             parent=self,
-            title="Save daily trade review PDF",
+            title=f"Save {report_name.lower()} PDF",
             initialdir=last_pdf_dir,
             initialfile=default_name,
             defaultextension=".pdf",
@@ -594,6 +608,7 @@ class TradeReviewApp(tk.Tk):
                 tick_parquet=self.tick_parquet,
                 status_callback=lambda message: self.status_var.set(message),
                 markets_15min=self.markets_15min,
+                include_review_data=include_review_data,
             )
             if problems:
                 messagebox.showwarning(

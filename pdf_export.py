@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import textwrap
 from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_pdf import PdfPages
 
@@ -41,6 +43,54 @@ def _format_pdf_times(fig):
                 right_edge = bbox.x1
         axis.set_xticks([position for position, _ in keep],
                         [text for _, text in keep], rotation=45, ha="right", rotation_mode="anchor")
+
+
+def _add_review_data_panel(fig, trade: pd.Series) -> None:
+    fig.subplots_adjust(right=0.72)
+    panel = fig.add_axes([0.75, 0.055, 0.23, 0.89])
+    panel.set_axis_off()
+    panel.text(0.02, 0.98, "Entry review", fontsize=11, fontweight="bold", va="top")
+
+    fields = (
+        ("Grade", trade.get("process_grade", "Unreviewed"), 0.86),
+        ("Setup", trade.get("setup", ""), 0.73),
+        ("Primary tag", trade.get("mistake_tag", ""), 0.60),
+    )
+    for label, value, top in fields:
+        panel.text(0.03, top, label, fontsize=8, fontweight="bold", va="bottom")
+        box = Rectangle((0.02, top - 0.095), 0.96, 0.075, fill=False,
+                        edgecolor="#6b7280", linewidth=0.8)
+        panel.add_patch(box)
+        value = "" if value is None or pd.isna(value) else str(value).strip()
+        if value:
+            panel.text(0.045, top - 0.058, value, fontsize=8, va="center")
+
+    panel.text(0.03, 0.455, "Notes", fontsize=8, fontweight="bold", va="bottom")
+    notes_box = Rectangle((0.02, 0.04), 0.96, 0.39, fill=False,
+                          edgecolor="#6b7280", linewidth=0.8)
+    panel.add_patch(notes_box)
+    notes = trade.get("notes", "")
+    notes = "" if notes is None or pd.isna(notes) else str(notes).strip()
+    if notes:
+        width_points = fig.get_figwidth() * 72 * 0.23 * 0.92
+        height_points = fig.get_figheight() * 72 * 0.89 * 0.35
+        font_size = 8.0
+        while True:
+            chars_per_line = max(8, int(width_points / (font_size * 0.52)))
+            wrapped = "\n".join(
+                "\n".join(textwrap.wrap(
+                    paragraph, width=chars_per_line,
+                    break_long_words=True, break_on_hyphens=False,
+                ))
+                for paragraph in notes.splitlines()
+            )
+            line_count = max(1, len(wrapped.splitlines()))
+            if line_count * font_size * 1.2 <= height_points or font_size <= 2:
+                break
+            font_size = max(2.0, font_size - 0.5)
+        text = panel.text(0.045, 0.415, wrapped, fontsize=font_size, va="top",
+                          linespacing=1.15, clip_on=True)
+        text.set_clip_path(notes_box)
 
 
 def generate_trade_pdfs(
@@ -136,6 +186,7 @@ def generate_daily_trade_pdf(
     tick_parquet: Path | None = None,
     status_callback=None,
     markets_15min: dict[str, pd.DataFrame] | None = None,
+    include_review_data: bool = False,
 ) -> tuple[Path, list[str]]:
     """Write the overview, 15-minute context, statistics and trade plots to one PDF."""
     import tick_loader
@@ -158,7 +209,8 @@ def generate_daily_trade_pdf(
         status_callback("Creating daily overview page...")
 
     with PdfPages(output) as pdf:
-        pdf.infodict()["Title"] = f"Daily Trade Review - {source} - {session_date:%d/%m/%Y}"
+        title = "Reviewed Charts" if include_review_data else "Daily Trade Review"
+        pdf.infodict()["Title"] = f"{title} - {source} - {session_date:%d/%m/%Y}"
         pdf.infodict()["Author"] = "MyTradeReview"
 
         roots = day_trades["Root"].dropna().unique().tolist()
@@ -239,6 +291,8 @@ def generate_daily_trade_pdf(
                 else:
                     fig = create_trade_figure(market, trade)
 
+                if include_review_data:
+                    _add_review_data_panel(fig, trade)
                 _format_pdf_times(fig)
                 pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
                 plt.close(fig)
