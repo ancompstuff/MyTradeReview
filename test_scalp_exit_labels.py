@@ -1,14 +1,75 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.patches import ConnectionPatch
 
+import config
 from charting import _scalp_oscillators, create_scalp_figure, open_scalp_chart
 
 
 class ScalpExitLabelTests(unittest.TestCase):
+    def test_interactive_time_labels_remain_readable_when_resized(self):
+        start = pd.Timestamp("2026-10-23 09:20:00")
+        n = 500
+        bars = pd.DataFrame({
+            "DateTime": pd.date_range(start, periods=n, freq="s"),
+            "Open": 100.0, "High": 105.0, "Low": 95.0, "Close": 101.0,
+            "Qty": 10, "Ticks": 1, "VWAP": 100.0,
+            "BuyVol": 6, "SellVol": 4, "Delta": 2,
+            "CumDelta": np.arange(n),
+            "BullS": False, "BearS": False, "BullL": False, "BearL": False,
+        })
+        trade = pd.Series({
+            "Root": "WIN", "Ativo": "WIN", "Side": "LONG",
+            "EntryDT": start + pd.Timedelta(seconds=180), "EntryPrice": 100.0,
+            "ExitDT": start + pd.Timedelta(seconds=240), "ExitPrice": 105.0, "PL": 20.0,
+        })
+        legs = pd.DataFrame([trade, trade])
+        figures = []
+
+        def canvas_for(fig, master):
+            canvas = FigureCanvasAgg(fig)
+            canvas.get_tk_widget = lambda: MagicMock()
+            figures.append(fig)
+            return canvas
+
+        with (patch("charting.tk.Toplevel"), patch("charting._add_nav_bar"),
+              patch("charting._chart_area"), patch("charting.FigureCanvasTkAgg", side_effect=canvas_for),
+              patch("charting.NavigationToolbar2Tk")):
+            open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=n), 1.0, group=legs)
+            with patch.object(config, "SHOW_FLOW_TEXT", True):
+                open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=n), 1.0, group=legs)
+
+        fig = figures[0]
+        axis = fig.axes[6]
+        for size, limits in (((14, 9.5), (0, n)), ((7, 7), (0, n)), ((7, 7), (160, 260))):
+            fig.set_size_inches(*size)
+            axis.set_xlim(*limits)
+            fig.canvas.draw()
+            renderer = fig.canvas.get_renderer()
+            labels = [label for label in axis.get_xticklabels() if label.get_text()]
+            self.assertGreater(len(labels), 1)
+            self.assertTrue(all(label.get_rotation() == 45 for label in labels))
+            boxes = [label.get_window_extent(renderer) for label in labels]
+            self.assertTrue(all(not left.overlaps(right) for left, right in zip(boxes, boxes[1:])))
+            self.assertTrue(all(box.y0 >= fig.bbox.y0 for box in boxes))
+            self.assertTrue(all(box.x0 >= fig.bbox.x0 and box.x1 <= fig.bbox.x1 for box in boxes))
+        self.assertFalse(any("Contracts:" in text.get_text()
+                             for a in fig.axes for text in a.texts))
+        flow_fig = figures[1]
+        flow_fig.set_size_inches(7, 7)
+        flow_fig.canvas.draw()
+        renderer = flow_fig.canvas.get_renderer()
+        boxes = [label.get_window_extent(renderer) for label in flow_fig.axes[6].get_xticklabels()
+                 if label.get_text()]
+        self.assertTrue(flow_fig.texts)
+        for text in flow_fig.texts:
+            if text.get_text().startswith("Delta before entry:"):
+                self.assertTrue(all(not box.overlaps(text.get_window_extent(renderer)) for box in boxes))
+
     def test_oscillators_warm_up_without_looking_ahead(self):
         closes = list(range(100, 120))
         bars = pd.DataFrame({
