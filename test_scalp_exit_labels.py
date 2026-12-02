@@ -156,6 +156,11 @@ class ScalpExitLabelTests(unittest.TestCase):
             trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs
         )
         self.assertEqual(pdf_fig.axes[5].get_ylabel(), "Flow vs price")
+        for price_ax in (fig.axes[1], pdf_fig.axes[0]):
+            band = next(line for line in price_ax.lines
+                        if line.get_label() == "Bollinger Bands (20, 2 SD)")
+            self.assertTrue(np.isfinite(band.get_ydata()).any())
+            self.assertTrue(price_ax.collections)
         for chart, price_idx in ((fig, 1), (pdf_fig, 0)):
             price_ax = chart.axes[price_idx]
             oscillator = chart.axes[price_idx + 1]

@@ -82,10 +82,13 @@ def _plot_bollinger_bands(ax, x, bars: pd.DataFrame) -> None:
     valid = np.isfinite(upper) & np.isfinite(lower)
     ax.fill_between(x, lower, upper, where=valid, color="#8b5cf6", alpha=0.10,
                     interpolate=False, zorder=1)
-    ax.plot(x, upper, color="#7c3aed", linewidth=0.9, linestyle="--",
-            label=f"Bollinger Bands ({BOLLINGER_PERIOD}, {BOLLINGER_STD_DEV} SD)", zorder=2)
+    upper_line, = ax.plot(
+        x, upper, color="#7c3aed", linewidth=0.9, linestyle="--",
+        label=f"Bollinger Bands ({BOLLINGER_PERIOD}, {BOLLINGER_STD_DEV} SD)", zorder=2
+    )
     ax.plot(x, lower, color="#7c3aed", linewidth=0.9, linestyle="--",
             label="_nolegend_", zorder=2)
+    return upper_line
 
 
 def _day_trade_label(ax, number, pl, entry_x, entry_price, color):
@@ -1147,7 +1150,9 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                         tick_size: float, group: pd.DataFrame | None = None):
     """Build a grouped scalp trade chart without creating a Tkinter window."""
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
-    bars = _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
+    bars = _add_bollinger_bands(
+        _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
+    )
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
         raise ValueError("No tick data in the selected trade window.")
@@ -1197,6 +1202,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                                facecolor="white" if c >= o else "black",
                                edgecolor="black", linewidth=0.5, zorder=3))
 
+    _plot_bollinger_bands(ax, x, v)
     ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
     ax.legend(loc="upper right", fontsize=8)
     _plot_scalp_oscillators(axr, x, v)
@@ -1303,7 +1309,9 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
                      position_text: str = "", group: pd.DataFrame | None = None,
                      review_panel=None):
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
-    bars = _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
+    bars = _add_bollinger_bands(
+        _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
+    )
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
         messagebox.showerror("Chart error", "No tick data in the selected window.", parent=parent)
@@ -1361,6 +1369,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
                                facecolor="white" if c >= o else "black",
                                edgecolor="black", linewidth=0.5, zorder=3))
 
+    bb_line = _plot_bollinger_bands(ax, x, v)
     vwap_line, = ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
     _plot_scalp_oscillators(axr, x, v)
 
@@ -1410,7 +1419,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     pad = max(hi - lo, tick_size) * 0.08
     ax.set_ylim(lo - pad - (hi - lo) * 0.22, hi + pad)  # room below candles for volume
     ax.set_ylabel("Price")
-    legend_handles = [vwap_line]
+    legend_handles = [vwap_line, bb_line]
     if config.SHOW_ABSORPTION_BANDS:
         legend_handles += [
             Patch(color="#0891b2", alpha=0.4, label="Selling absorbed (bullish)"),
