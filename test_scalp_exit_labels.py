@@ -78,7 +78,7 @@ class ScalpExitLabelTests(unittest.TestCase):
         fig = figures[0]
         entry_label = next(text for text in fig.axes[0].texts
                            if text.get_text().startswith("ENTRY "))
-        self.assertIn("Avg range 10s: 10.0 pts   Vol percentile: 50",
+        self.assertIn("Avg candle rng: 10.0 pts   15min Volty %tile: 50",
                       entry_label.get_text())
         axis = fig.axes[6]
         for size, limits in (((14, 9.5), (0, n)), ((7, 7), (0, n)), ((7, 7), (160, 260))):
@@ -199,7 +199,7 @@ class ScalpExitLabelTests(unittest.TestCase):
         fig = figures[0]
         entry_label = next(text for text in fig.axes[0].texts
                            if text.get_text().startswith("ENTRY "))
-        self.assertIn("Avg range 10s: N/A   Vol percentile: N/A",
+        self.assertIn("Avg candle rng: N/A   15min Volty %tile: N/A",
                       entry_label.get_text())
         self.assertEqual(fig.axes[6].get_ylabel(), "Flow vs price")
         pdf_fig = create_scalp_figure(

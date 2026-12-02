@@ -1145,7 +1145,7 @@ def _entry_volatility_text(bars: pd.DataFrame, entry_dt, bar_sec: float) -> str:
     average, percentile = _entry_volatility(bars, entry_dt, bar_sec)
     average_text = f"{average:.1f} pts" if average is not None else "N/A"
     percentile_text = f"{percentile:.0f}" if percentile is not None else "N/A"
-    return f"Avg range 10s: {average_text}   Vol percentile: {percentile_text}"
+    return f"Avg candle rng: {average_text}   15min Volty %tile: {percentile_text}"
 
 
 def _flow_summary_lines(bars: pd.DataFrame, trade: pd.Series, bar_sec: float):
