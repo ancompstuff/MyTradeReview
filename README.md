@@ -254,6 +254,10 @@ remembered.
 selected file (they do not send anything to a printer). The daily PDF places the
 Dollar and WINFUT charts after the day overview and before the statistics and
 trade pages; a placeholder page and warning appear if a file is not loaded.
+**Export reviewed charts** creates the same daily report and adds Grade, Setup,
+Primary tag, and Notes fields beside each individual trade chart. Blank review
+fields remain outlined and empty; pending edits in open chart windows are saved
+before the export.
 
 ## Updating the data later
 

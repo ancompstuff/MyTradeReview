@@ -78,9 +78,11 @@ class FifteenMinuteTests(unittest.TestCase):
             "Root": "WIN", "Ativo": "WIN", "Source": "Simulator",
         }])
         titles = []
+        saved_figures = []
 
         class RecordingPdf(PdfPages):
             def savefig(self, figure, **kwargs):
+                saved_figures.append(figure)
                 titles.append(figure._suptitle.get_text() if figure._suptitle else
                               (figure.texts[0].get_text() if figure.texts else ""))
                 super().savefig(figure, **kwargs)
@@ -104,6 +106,37 @@ class FifteenMinuteTests(unittest.TestCase):
                 "overview", "Dollar - 3 bars, 23/11/2026 17:00 to 24/11/2026 09:15",
                 "WINFUT - 3 bars, 23/11/2026 17:00 to 24/11/2026 09:15", "statistics", "trade",
             ])
+            titles.clear()
+            saved_figures.clear()
+            reviewed_trades = trades.assign(
+                process_grade="B - Acceptable", setup="Buy support",
+                mistake_tag="Chasing", notes="Waited for confirmation.",
+            )
+            generate_daily_trade_pdf(
+                reviewed_trades, {"WIN": self.markets["WIN"]}, self.root / "reviewed.pdf",
+                markets_15min=self.markets, include_review_data=True,
+            )
+            self.assertEqual(len(saved_figures), 5)
+            review_panel = saved_figures[-1].axes[-1]
+            self.assertEqual(len(review_panel.patches), 4)
+            panel_text = [text.get_text() for text in review_panel.texts]
+            for value in ("Entry review", "Grade", "B - Acceptable", "Setup", "Buy support",
+                          "Primary tag", "Chasing", "Notes"):
+                self.assertIn(value, panel_text)
+            notes_text = next(text for text in panel_text if text.startswith("Waited"))
+            self.assertEqual(" ".join(notes_text.split()), "Waited for confirmation.")
+
+            titles.clear()
+            saved_figures.clear()
+            generate_daily_trade_pdf(
+                trades, {"WIN": self.markets["WIN"]}, self.root / "unreviewed.pdf",
+                markets_15min=self.markets, include_review_data=True,
+            )
+            review_panel = saved_figures[-1].axes[-1]
+            self.assertEqual(len(review_panel.patches), 4)
+            self.assertIn("Unreviewed", [text.get_text() for text in review_panel.texts])
+            self.assertNotIn("Buy support", [text.get_text() for text in review_panel.texts])
+
             titles.clear()
             _, warnings = generate_daily_trade_pdf(
                 trades, {"WIN": self.markets["WIN"]}, self.root / "missing.pdf",
