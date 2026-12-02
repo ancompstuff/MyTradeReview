@@ -142,7 +142,7 @@ class TradeSourceTests(unittest.TestCase):
         self.assertEqual(result.loc["leg3", "notes"], "")
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
-    def test_chart_review_appends_notes_and_confirms_unsaved_edits(self):
+    def test_chart_review_appends_notes(self):
         import tkinter as tk
         from tkinter import ttk
         import app
@@ -190,11 +190,9 @@ class TradeSourceTests(unittest.TestCase):
         self.assertTrue(panel.winfo_manager())
         grade.set("A - Good process")
         new_notes.insert("1.0", "new note")
-        with patch.object(app.messagebox, "askyesno", return_value=False):
-            self.assertFalse(chart.confirm_review_discard())
         save_button.invoke()
         self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note")
-        self.assertTrue(chart.confirm_review_discard())
+        self.assertTrue(chart.save_pending_review())
         self.assertEqual(window.trades.notes.tolist(), ["earlier\n\nnew note"] * 2)
         self.assertEqual(window.trades.process_grade.tolist(), ["A - Good process"] * 2)
 
@@ -217,7 +215,115 @@ class TradeSourceTests(unittest.TestCase):
             if isinstance(widget, ttk.LabelFrame) and widget.cget("text") == "Entry review"
         ]
         self.assertEqual(len(sidebar_panels), 1)
+        fields = sidebar_panels[0].winfo_children()
+        combos = [field for field in fields if isinstance(field, ttk.Combobox)]
+        saved_notes, new_notes = [field for field in fields if isinstance(field, tk.Text)]
+        self.assertEqual(combos[0].get(), "A - Good process")
+        self.assertEqual(combos[1].get(), "setup")
+        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note\n\none more")
+        self.assertEqual(new_notes.get("1.0", "end-1c"), "")
         chart.destroy()
+
+        reloaded_trades, _ = self.load([
+            order("NELO.1", "C", day + "09:00:00", day + "09:00:01", "100"),
+            order("NELO.2", "V", day + "09:01:00", day + "09:01:01", "110"),
+        ])
+        reloaded = merge_reviews(reloaded_trades, load_reviews(path)).iloc[0]
+        self.assertEqual(reloaded["process_grade"], "A - Good process")
+        self.assertEqual(reloaded["setup"], "setup")
+        self.assertEqual(reloaded["notes"], "earlier\n\nnew note\n\none more")
+
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
+    def test_chart_navigation_autosaves_and_blocks_on_error(self):
+        import tkinter as tk
+        from tkinter import ttk
+        import app
+
+        day = "05/11/2026 "
+        trades, _ = self.load([
+            order("NELO.1", "C", day + "09:00:00", day + "09:00:01", "100"),
+            order("NELO.2", "V", day + "09:01:00", day + "09:01:01", "110"),
+            order("NELO.3", "C", day + "09:02:00", day + "09:02:01", "100"),
+            order("NELO.4", "V", day + "09:03:00", day + "09:03:01", "110"),
+        ])
+        path = Path(self.temp.name) / "reviews.csv"
+        with patch.object(app.TradeReviewApp, "load_data"):
+            window = app.TradeReviewApp()
+        self.addCleanup(window.destroy)
+        for after_id in window.tk.call("after", "info"):
+            window.after_cancel(after_id)
+        window.withdraw()
+        window.reviews_file = path
+        window.trades = merge_reviews(trades, load_reviews(path))
+        window.trade_source_var.set("Simulator")
+        window.apply_filters()
+        first, second = window.tree.get_children()
+
+        def chart_for(trade_id):
+            window.tree.selection_set(trade_id)
+            chart = tk.Toplevel(window)
+            body = ttk.Frame(chart)
+            body.pack()
+            trade = window.trades.loc[window.trades.trade_id == trade_id].iloc[0]
+            window._add_chart_review_panel(chart, body, trade)
+            panel = body.winfo_children()[0].winfo_children()[1]
+            combos = [w for w in panel.winfo_children() if isinstance(w, ttk.Combobox)]
+            notes = [w for w in panel.winfo_children() if isinstance(w, tk.Text)][1]
+            return chart, combos, notes
+
+        with patch.object(window, "open_selected_chart") as open_chart:
+            chart, fields, notes = chart_for(first)
+            fields[0].set("A - Good process")
+            fields[1].set("Buy support")
+            notes.insert("1.0", "first note")
+            window._navigate_chart(first, 1, chart)
+            self.assertFalse(chart.winfo_exists())
+            self.assertEqual(window.tree.selection()[0], second)
+            self.assertEqual(open_chart.call_count, 1)
+            saved = load_reviews(path).iloc[0]
+            self.assertEqual((saved["process_grade"], saved["setup"], saved["notes"]),
+                             ("A - Good process", "Buy support", "first note"))
+
+            chart, fields, notes = chart_for(second)
+            notes.insert("1.0", "second note")
+            with patch.object(app, "save_review", side_effect=OSError("disk full")), \
+                    patch.object(app.messagebox, "showerror") as error:
+                window._navigate_chart(second, -1, chart)
+                error.assert_called_once()
+            self.assertTrue(chart.winfo_exists())
+            self.assertEqual(notes.get("1.0", "end-1c"), "second note")
+            self.assertEqual(window.tree.selection()[0], second)
+            self.assertEqual(open_chart.call_count, 1)
+            window._navigate_chart(second, -1, chart)
+            self.assertEqual(window.tree.selection()[0], first)
+            self.assertEqual(open_chart.call_count, 2)
+            self.assertIn("second note", load_reviews(path)["notes"].tolist())
+
+            chart, fields, notes = chart_for(first)
+            notes.insert("1.0", "extra note")
+            save_button = next(w for w in notes.master.winfo_children() if isinstance(w, ttk.Button))
+            save_button.invoke()
+            with patch.object(window, "_save_trade_review") as save:
+                window._navigate_chart(first, 1, chart)
+                save.assert_not_called()
+            self.assertIn("first note\n\nextra note", load_reviews(path)["notes"].tolist())
+
+            chart, fields, notes = chart_for(first)
+            notes.insert("1.0", "closing note")
+            with patch.object(app, "save_review", side_effect=OSError("disk full")), \
+                    patch.object(app.messagebox, "showerror") as error, \
+                    patch.object(app.messagebox, "askyesno") as confirm:
+                chart.tk.call(chart.protocol("WM_DELETE_WINDOW"))
+                error.assert_called_once()
+                confirm.assert_not_called()
+            self.assertTrue(chart.winfo_exists())
+            self.assertEqual(notes.get("1.0", "end-1c"), "closing note")
+            with patch.object(app.messagebox, "askyesno") as confirm:
+                chart.tk.call(chart.protocol("WM_DELETE_WINDOW"))
+                confirm.assert_not_called()
+            self.assertFalse(chart.winfo_exists())
+            self.assertIn("first note\n\nextra note\n\nclosing note",
+                          load_reviews(path)["notes"].tolist())
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_source_selector_scopes_reviews_statistics_charts_and_pdf(self):
