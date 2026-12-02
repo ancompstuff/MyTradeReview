@@ -125,6 +125,19 @@ class FifteenMinuteTests(unittest.TestCase):
                 self.assertIn(value, panel_text)
             notes_text = next(text for text in panel_text if text.startswith("Waited"))
             self.assertEqual(" ".join(notes_text.split()), "Waited for confirmation.")
+            FigureCanvasAgg(saved_figures[-1]).draw()
+            renderer = saved_figures[-1].canvas.get_renderer()
+            for text in review_panel.texts:
+                box = text.get_window_extent(renderer)
+                self.assertGreaterEqual(box.x0, review_panel.bbox.x0)
+                self.assertLessEqual(box.x1, review_panel.bbox.x1)
+                self.assertGreaterEqual(box.y0, review_panel.bbox.y0)
+                self.assertLessEqual(box.y1, review_panel.bbox.y1)
+            for value, box in zip(("B - Acceptable", "Buy support", "Chasing"),
+                                  review_panel.patches):
+                text = next(text for text in review_panel.texts if text.get_text() == value)
+                self.assertTrue(box.get_window_extent(renderer).contains(
+                    *text.get_window_extent(renderer).get_points().mean(axis=0)))
 
             titles.clear()
             saved_figures.clear()
@@ -144,6 +157,43 @@ class FifteenMinuteTests(unittest.TestCase):
             )
             self.assertEqual(titles[2], "WINFUT chart")
             self.assertEqual(warnings, ["No WINFUT file loaded."])
+
+    def test_reviewed_export_uses_grouped_chart_and_scalp_labels(self):
+        trades = pd.DataFrame([{
+            "EntryDT": pd.Timestamp("2026-11-24 09:00"),
+            "ExitDT": pd.Timestamp("2026-11-24 09:05"),
+            "Root": "WIN", "Ativo": "WIN", "Source": "Simulator", "PositionId": "p1",
+        }] * 2)
+
+        def chart(*args, **kwargs):
+            fig = Figure()
+            axis = fig.add_subplot()
+            axis.set_axis_off()
+            axis.text(0.1, 0.9, "ENTRY")
+            return fig
+
+        with (patch("charting.create_day_figure", side_effect=chart),
+              patch("stats.create_stats_figure", side_effect=chart),
+              patch("charting._create_group_trade_figure", side_effect=chart) as grouped,
+              patch("charting.create_scalp_figure", side_effect=chart) as scalp,
+              patch("tick_loader.prepare_scalp_bars", return_value=(None, None, None))):
+            _, problems = generate_daily_trade_pdf(
+                trades, {"WIN": self.markets["WIN"]}, self.root / "minute.pdf",
+                markets_15min=self.markets, include_review_data=True,
+            )
+            self.assertEqual(problems, [])
+            self.assertEqual(len(grouped.call_args.args[2]), 2)
+            grouped.reset_mock()
+            with patch("config.SCALP_AUTO_MAX_SEC", 600):
+                _, problems = generate_daily_trade_pdf(
+                    trades, {"WIN": self.markets["WIN"]}, self.root / "scalp.pdf",
+                    tick_parquet=self.root / "ticks.parquet",
+                    markets_15min=self.markets, include_review_data=True,
+                )
+            self.assertEqual(problems, [])
+            self.assertTrue(scalp.call_args.kwargs["include_trade_labels"])
+            self.assertEqual(len(scalp.call_args.kwargs["group"]), 2)
+            grouped.assert_not_called()
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_buttons_use_selected_day_and_separate_markets(self):
