@@ -1111,6 +1111,42 @@ def _set_scalp_time_labels(ax, bars):
         label.set_rotation_mode("anchor")
 
 
+def _entry_volatility(bars: pd.DataFrame, entry_dt, bar_sec: float):
+    """Measure completed one-second bars without using data from the entry second."""
+    if bar_sec != 1:
+        return None, None
+
+    entry = pd.Timestamp(entry_dt)
+    boundary = entry.floor("s")
+    before = bars[(bars["DateTime"] >= entry.normalize()) & (bars["DateTime"] < boundary)]
+    if before.empty:
+        return None, None
+
+    valid = before["Ticks"].gt(0).cummax()
+    ranges = (before["High"] - before["Low"]).where(valid)
+    ranges.index = before["DateTime"]
+    seconds = pd.date_range(end=boundary - pd.Timedelta(seconds=1), periods=900, freq="s")
+    history = ranges.reindex(seconds)
+    recent = history.iloc[-10:]
+    if recent.isna().any():
+        return None, None
+
+    average = float(recent.mean())
+    if history.isna().any():
+        return average, None
+
+    baseline = history.iloc[:-10].rolling(10, min_periods=10).mean().dropna()
+    percentile = 100.0 * ((baseline < average).sum() + 0.5 * (baseline == average).sum()) / len(baseline)
+    return average, float(percentile)
+
+
+def _entry_volatility_text(bars: pd.DataFrame, entry_dt, bar_sec: float) -> str:
+    average, percentile = _entry_volatility(bars, entry_dt, bar_sec)
+    average_text = f"{average:.1f} pts" if average is not None else "N/A"
+    percentile_text = f"{percentile:.0f}" if percentile is not None else "N/A"
+    return f"Avg range 10s: {average_text}   Vol percentile: {percentile_text}"
+
+
 def _flow_summary_lines(bars: pd.DataFrame, trade: pd.Series, bar_sec: float):
     entry = pd.Timestamp(trade["EntryDT"])
     entry_bar = entry.floor(pd.Timedelta(seconds=bar_sec))
@@ -1403,10 +1439,14 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
 
     ax.scatter([ex], [entry_px], s=130, marker="^" if long_trade else "v",
                color=entry_color, edgecolor="black", linewidth=0.7, zorder=7)
+    entry_on_left = ex < n / 2
     ax.annotate(
-        f"ENTRY {_ts_ms(entry_dt)}  {_price_fmt(root, entry_px)}" + (f"   ({n_legs} contracts)" if n_legs > 1 else ""),
-        xy=(ex, entry_px), xytext=(-12, 30 if long_trade else -30),
-        textcoords="offset points", ha="right", fontsize=9, fontweight="bold",
+        f"ENTRY {_ts_ms(entry_dt)}  {_price_fmt(root, entry_px)}"
+        + (f"   ({n_legs} contracts)" if n_legs > 1 else "")
+        + f"\n{_entry_volatility_text(bars, entry_dt, bar_sec)}",
+        xy=(ex, entry_px), xytext=(12 if entry_on_left else -12, 30 if long_trade else -30),
+        textcoords="offset points", ha="left" if entry_on_left else "right",
+        fontsize=9, fontweight="bold",
         bbox=dict(boxstyle="round,pad=0.25", fc="white", ec=entry_color, lw=1.3),
         arrowprops=dict(arrowstyle="->", lw=1.0, color=entry_color), zorder=9
     )

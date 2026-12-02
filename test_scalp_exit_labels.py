@@ -7,19 +7,51 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.patches import ConnectionPatch
 
 import config
-from charting import _flow_state, _scalp_oscillators, create_scalp_figure, open_scalp_chart
+from charting import (
+    _entry_volatility, _flow_state, _scalp_oscillators,
+    create_scalp_figure, open_scalp_chart,
+)
 
 
 class ScalpExitLabelTests(unittest.TestCase):
+    def test_entry_volatility_uses_completed_seconds_and_prior_baseline(self):
+        start = pd.Timestamp("2026-10-23 09:00:00")
+        bars = pd.DataFrame({
+            "DateTime": pd.date_range(start, periods=902, freq="s"),
+            "High": [110.0] * 890 + [120.0] * 10 + [1000.0] * 2,
+            "Low": 100.0,
+            "Ticks": 1,
+        })
+        entry = start + pd.Timedelta(seconds=900, milliseconds=500)
+        self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
+        bars.loc[900:, "High"] = 100000.0
+        self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
+
+        bars.loc[890:899, "High"] = 110.0
+        self.assertEqual(_entry_volatility(bars, entry, 1.0), (10.0, 50.0))
+        self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=30), 1.0),
+                         (10.0, None))
+        self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=9), 1.0),
+                         (None, None))
+        self.assertEqual(_entry_volatility(bars, entry, 2.0), (None, None))
+
+        bars.loc[:4, "Ticks"] = 0
+        self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=10), 1.0),
+                         (None, None))
+        self.assertEqual(_entry_volatility(bars, entry, 1.0), (10.0, None))
+        bars = bars.drop(index=895)
+        self.assertEqual(_entry_volatility(bars, entry, 1.0), (None, None))
+
     def test_interactive_time_labels_remain_readable_when_resized(self):
         start = pd.Timestamp("2026-10-23 09:20:00")
         n = 500
+        context = 900
         bars = pd.DataFrame({
-            "DateTime": pd.date_range(start, periods=n, freq="s"),
+            "DateTime": pd.date_range(start - pd.Timedelta(seconds=context), periods=n + context, freq="s"),
             "Open": 100.0, "High": 105.0, "Low": 95.0, "Close": 101.0,
             "Qty": 10, "Ticks": 1, "VWAP": 100.0,
             "BuyVol": 6, "SellVol": 4, "Delta": 2,
-            "CumDelta": np.arange(n),
+            "CumDelta": np.arange(n + context),
             "BullS": False, "BearS": False, "BullL": False, "BearL": False,
         })
         trade = pd.Series({
@@ -44,12 +76,20 @@ class ScalpExitLabelTests(unittest.TestCase):
                 open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=n), 1.0, group=legs)
 
         fig = figures[0]
+        entry_label = next(text for text in fig.axes[1].texts
+                           if text.get_text().startswith("ENTRY "))
+        self.assertIn("Avg range 10s: 10.0 pts   Vol percentile: 50",
+                      entry_label.get_text())
         axis = fig.axes[6]
         for size, limits in (((14, 9.5), (0, n)), ((7, 7), (0, n)), ((7, 7), (160, 260))):
             fig.set_size_inches(*size)
             axis.set_xlim(*limits)
             fig.canvas.draw()
             renderer = fig.canvas.get_renderer()
+            if limits == (0, n):
+                entry_box = entry_label.get_bbox_patch().get_window_extent(renderer)
+                self.assertGreaterEqual(entry_box.x0, fig.bbox.x0)
+                self.assertLessEqual(entry_box.x1, fig.bbox.x1)
             labels = [label for label in axis.get_xticklabels() if label.get_text()]
             self.assertGreater(len(labels), 1)
             self.assertTrue(all(label.get_rotation() == 45 for label in labels))
@@ -151,6 +191,10 @@ class ScalpExitLabelTests(unittest.TestCase):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs)
 
         fig = figures[0]
+        entry_label = next(text for text in fig.axes[1].texts
+                           if text.get_text().startswith("ENTRY "))
+        self.assertIn("Avg range 10s: N/A   Vol percentile: N/A",
+                      entry_label.get_text())
         self.assertEqual(fig.axes[6].get_ylabel(), "Flow vs price")
         pdf_fig = create_scalp_figure(
             trade, bars, start, start + pd.Timedelta(seconds=20), 1.0, group=legs
