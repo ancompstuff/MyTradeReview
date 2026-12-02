@@ -88,6 +88,12 @@ prior bars to warm up; VWAP depends on the tick file covering the session.
 The scalp price chart also includes 20-bar, 2-standard-deviation Bollinger Bands;
 their calculations use the preceding context bars before the visible trade window.
 The scalp price scale includes VWAP, even when it is far from the candles.
+The scalp entry box shows the average high-low range of the ten completed
+one-second bars before entry, in price points, and its volatility percentile
+against rolling ten-second averages in the preceding 15 minutes. The current
+ten-second window is excluded from that comparison; ties count as half.
+These values are `N/A` when the required same-day tick history is unavailable,
+and are unavailable when the scalp bar interval is not one second.
 The bottom "Flow vs price" panel shows who is aggressive (Buy/Sell) and whether price followed: green/red = price moved with the flow, magenta = buying absorbed (bearish), cyan = selling absorbed (bullish), blank = no clear flow (`config.FLOW_MIN_Z`).
 
 Vertical grid lines are shared between the RSI, price and volume panels so candles, time marks and volume bars line up visually.
