@@ -19,6 +19,8 @@ from config import PRE_ENTRY_MINUTES, POST_EXIT_BARS, FIGSIZE, FIG_DPI
 
 RSI_PERIOD = 14
 MA_LONG_PERIOD = 80
+BOLLINGER_PERIOD = 20
+BOLLINGER_STD_DEV = 2
 
 
 def _price_fmt(root: str, value: float) -> str:
@@ -64,6 +66,28 @@ def _rsi(series: pd.Series, period: int = RSI_PERIOD) -> pd.Series:
     return rsi.bfill()
 
 
+def _add_bollinger_bands(bars: pd.DataFrame) -> pd.DataFrame:
+    middle = bars["Close"].rolling(BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD).mean()
+    deviation = bars["Close"].rolling(
+        BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD
+    ).std(ddof=0)
+    bars["BBUpper"] = middle + BOLLINGER_STD_DEV * deviation
+    bars["BBLower"] = middle - BOLLINGER_STD_DEV * deviation
+    return bars
+
+
+def _plot_bollinger_bands(ax, x, bars: pd.DataFrame) -> None:
+    upper = bars["BBUpper"].to_numpy()
+    lower = bars["BBLower"].to_numpy()
+    valid = np.isfinite(upper) & np.isfinite(lower)
+    ax.fill_between(x, lower, upper, where=valid, color="#8b5cf6", alpha=0.10,
+                    interpolate=False, zorder=1)
+    ax.plot(x, upper, color="#7c3aed", linewidth=0.9, linestyle="--",
+            label=f"Bollinger Bands ({BOLLINGER_PERIOD}, {BOLLINGER_STD_DEV} SD)", zorder=2)
+    ax.plot(x, lower, color="#7c3aed", linewidth=0.9, linestyle="--",
+            label="_nolegend_", zorder=2)
+
+
 def _day_trade_label(ax, number, pl, entry_x, entry_price, color):
     ax.annotate(
         f"#{number}  {pl:+.0f}", xy=(entry_x, entry_price),
@@ -92,6 +116,7 @@ def get_trade_window(market: pd.DataFrame, trade: pd.Series):
     cumulative_weight = vwap_weight.cumsum()
     cumulative_pv = (typical_price * vwap_weight).cumsum()
     day["VWAP"] = cumulative_pv.div(cumulative_weight.replace(0, np.nan)).ffill()
+    _add_bollinger_bands(day)
 
     entry_pos = _find_bar_pos(day, trade["EntryDT"])
     exit_pos = _find_bar_pos(day, trade["ExitDT"])
@@ -210,6 +235,7 @@ def _create_group_trade_figure(market: pd.DataFrame, selected_trade: pd.Series, 
     typical_price = (day["High"] + day["Low"] + day["Close"]) / 3.0
     w = day["Quantity"].fillna(0).clip(lower=0)
     day["VWAP"] = (typical_price * w).cumsum().div(w.cumsum().replace(0, np.nan)).ffill()
+    _add_bollinger_bands(day)
 
     last_exit_dt = pd.to_datetime(group_df["ExitDT"].max())
     entry_pos = _find_bar_pos(day, entry_dt)
@@ -252,6 +278,7 @@ def _create_group_trade_figure(market: pd.DataFrame, selected_trade: pd.Series, 
         ax.add_patch(Rectangle((i - candle_width / 2, lower), candle_width, height,
                                facecolor=face, edgecolor="black", linewidth=0.8, zorder=3))
 
+    _plot_bollinger_bands(ax, x, window)
     ax.plot(x, window["MA9"], linewidth=1.3, label="MA 9", color="#d97706")
     ax.plot(x, window["MA20"], linewidth=1.3, label="MA 20", color="#2563eb")
     ax.plot(x, window["MA80"], linewidth=1.25, label="MA 80", color="#111827")
@@ -410,6 +437,7 @@ def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
         ax.add_patch(Rectangle((i - candle_width / 2, lower), candle_width, height,
                                facecolor=face, edgecolor="black", linewidth=0.8, zorder=3))
 
+    _plot_bollinger_bands(ax, x, window)
     ax.plot(x, window["MA9"], linewidth=1.3, label="MA 9", color="#d97706")
     ax.plot(x, window["MA20"], linewidth=1.3, label="MA 20", color="#2563eb")
     ax.plot(x, window["MA80"], linewidth=1.25, label="MA 80", color="#111827")
@@ -570,6 +598,7 @@ def _prepare_day(market: pd.DataFrame, session_date) -> pd.DataFrame:
     typical_price = (day["High"] + day["Low"] + day["Close"]) / 3.0
     weight = day["Quantity"].fillna(0).clip(lower=0)
     day["VWAP"] = (typical_price * weight).cumsum().div(weight.cumsum().replace(0, np.nan)).ffill()
+    _add_bollinger_bands(day)
     return day
 
 
@@ -673,6 +702,7 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
                                max(abs(c - o), min_body), facecolor="white" if c >= o else "black",
                                edgecolor="black", linewidth=0.6, zorder=3))
 
+    _plot_bollinger_bands(ax, x, day)
     ax.plot(x, day["MA9"], linewidth=1.1, label="MA 9", color="#d97706")
     ax.plot(x, day["MA20"], linewidth=1.1, label="MA 20", color="#2563eb")
     ax.plot(x, day["MA80"], linewidth=1.1, label="MA 80", color="#111827")
@@ -833,6 +863,7 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
                                max(abs(c - o), min_body),
                                facecolor=face, edgecolor="black", linewidth=0.6, zorder=3))
 
+    _plot_bollinger_bands(ax, x, day)
     ax.plot(x, day["MA9"], linewidth=1.1, label="MA 9", color="#d97706")
     ax.plot(x, day["MA20"], linewidth=1.1, label="MA 20", color="#2563eb")
     ax.plot(x, day["MA80"], linewidth=1.1, label="MA 80", color="#111827")

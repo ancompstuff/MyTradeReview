@@ -11,11 +11,27 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 import config
 import tick_loader
-from charting import create_day_figure, create_scalp_figure, create_trade_figure, open_day_chart
+from charting import (
+    _add_bollinger_bands, _create_group_trade_figure, create_day_figure,
+    create_scalp_figure, create_trade_figure, open_day_chart,
+)
 from data_loader import ALL_OPS_COLUMNS, add_market_indicators, load_trades
 from pdf_export import _format_pdf_times, generate_daily_trade_pdf
 from reviews import load_reviews, merge_reviews
 from test_trade_sources import order
+
+
+class BollingerBandTests(unittest.TestCase):
+    def test_bands_use_twenty_closes_and_population_standard_deviation(self):
+        closes = pd.Series(range(25), dtype=float)
+        bars = _add_bollinger_bands(pd.DataFrame({"Close": closes}))
+
+        self.assertTrue(bars["BBUpper"].iloc[:19].isna().all())
+        self.assertTrue(bars["BBLower"].iloc[:19].isna().all())
+        mean = closes.iloc[:20].mean()
+        deviation = closes.iloc[:20].std(ddof=0)
+        self.assertAlmostEqual(bars["BBUpper"].iloc[19], mean + 2 * deviation)
+        self.assertAlmostEqual(bars["BBLower"].iloc[19], mean - 2 * deviation)
 
 
 class TickDateTests(unittest.TestCase):
@@ -105,6 +121,8 @@ class TickDateTests(unittest.TestCase):
                 day_fig, trade_fig, _ = figures
                 day_ax = day_fig.axes[0]
                 FigureCanvasAgg(day_fig).draw()
+                self.assertIn("Bollinger Bands (20, 2 SD)",
+                              [line.get_label() for line in day_ax.lines])
                 label = next(text for text in day_ax.texts if text.get_text().startswith("#1"))
                 self.assertGreater(
                     label.get_bbox_patch().get_window_extent().y0,
@@ -115,6 +133,13 @@ class TickDateTests(unittest.TestCase):
 
                 price_ax = trade_fig.axes[1]
                 FigureCanvasAgg(trade_fig).draw()
+                self.assertIn("Bollinger Bands (20, 2 SD)",
+                              [line.get_label() for line in price_ax.lines])
+                group_fig = _create_group_trade_figure(
+                    market, trade, pd.DataFrame([trade, trade])
+                )
+                self.assertIn("Bollinger Bands (20, 2 SD)",
+                              [line.get_label() for line in group_fig.axes[1].lines])
                 summary = next(text for text in price_ax.texts if text.get_text().startswith("Realized move:"))
                 self.assertLess(
                     summary.get_window_extent().y1,
@@ -130,13 +155,15 @@ class TickDateTests(unittest.TestCase):
                 screen_fig = canvas.call_args.args[0]
                 FigureCanvasAgg(screen_fig).draw()
                 screen_ax = screen_fig.axes[0]
+                self.assertIn("Bollinger Bands (20, 2 SD)",
+                              [line.get_label() for line in screen_ax.lines])
                 screen_label = next(text for text in screen_ax.texts if text.get_text().startswith("#1"))
                 self.assertGreater(
                     screen_label.get_bbox_patch().get_window_extent().y0,
                     screen_ax.transData.transform((0, bars["High"].iloc[:2].max()))[1],
                 )
                 plt.close(screen_fig)
-                for fig in figures:
+                for fig in (*figures, group_fig):
                     _format_pdf_times(fig)
                     fig.canvas.draw()
                     renderer = fig.canvas.get_renderer()

@@ -63,6 +63,7 @@ Each chart is designed for a roughly 12 x 9 monitor window and shows:
 - MA 9
 - MA 20
 - MA 80
+- Bollinger Bands (20-period, 2 standard deviations)
 - Daily VWAP
 - Current-session high and low as they were known at each minute
 - Previous session high and low
@@ -72,6 +73,9 @@ Each chart is designed for a roughly 12 x 9 monitor window and shows:
 - A compact summary line with realised move, MFE, MAE, MA values, VWAP and capture of MFE
 
 The price scale is deliberately kept tight around the visible candles so distant reference levels do not flatten the chart.
+The Bollinger Bands use the 20-bar rolling close average and standard deviation; bands appear after 20 bars of session data.
+
+The full-day overview chart also displays the same Bollinger Bands around price.
 
 On the tick-based scalp chart, exit details are displayed in a separate band above the price chart, with lines connecting them to their exit markers.
 Time labels on the interactive scalp chart are angled and adapt to the available
