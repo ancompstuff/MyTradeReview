@@ -258,6 +258,23 @@ trade pages; a placeholder page and warning appear if a file is not loaded.
 Primary tag, and Notes fields beside each individual trade chart. Blank review
 fields remain outlined and empty; pending edits in open chart windows are saved
 before the export.
+After either PDF export succeeds, the app emails the PDF to
+`andystradingstuff@gmail.com`. Configure these environment variables in the
+PyCharm run configuration (use an app password, not your normal account
+password):
+
+```text
+MYTRADEREVIEW_SMTP_USERNAME=your-sender@gmail.com
+MYTRADEREVIEW_SMTP_PASSWORD=your-email-app-password
+MYTRADEREVIEW_SMTP_HOST=smtp.gmail.com
+MYTRADEREVIEW_SMTP_PORT=587
+```
+
+For Gmail, create an app password for the sender account; do not use its regular
+password. The host defaults to Gmail's SMTP server and port `587` (STARTTLS).
+Both can be overridden for another STARTTLS SMTP provider. Optionally set
+`MYTRADEREVIEW_SMTP_FROM` if the sender address differs from the login. If email
+sending fails, the PDF remains saved and the app reports the email error.
 
 ## Updating the data later
 
