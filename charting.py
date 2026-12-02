@@ -1265,7 +1265,8 @@ def _flow_summary_lines(bars: pd.DataFrame, trade: pd.Series, bar_sec: float):
 
 
 def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_end,
-                        tick_size: float, group: pd.DataFrame | None = None):
+                        tick_size: float, group: pd.DataFrame | None = None,
+                        include_trade_labels: bool = False):
     """Build a grouped scalp trade chart without creating a Tkinter window."""
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
     bars = _add_bollinger_bands(
@@ -1294,15 +1295,22 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
              .reset_index().sort_values("first").reset_index(drop=True))
 
     fig = Figure(figsize=FIGSIZE, dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(7, 1, height_ratios=[9.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
-    ax = fig.add_subplot(gs[0])
-    axr = fig.add_subplot(gs[1], sharex=ax)
-    axv = fig.add_subplot(gs[2], sharex=ax)
-    axd = fig.add_subplot(gs[3], sharex=ax)
-    axc = fig.add_subplot(gs[4], sharex=ax)
-    axe = fig.add_subplot(gs[5], sharex=ax)
-    axi = fig.add_subplot(gs[6])
-    axi.axis("off")
+    if include_trade_labels:
+        gs = fig.add_gridspec(7, 1, height_ratios=[0.8, 9.0, 1.5, 1.0, 1.0, 1.0, 1.0], hspace=0.04)
+        ax_labels = fig.add_subplot(gs[0])
+        offset = 1
+    else:
+        gs = fig.add_gridspec(7, 1, height_ratios=[9.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
+        offset = 0
+    ax = fig.add_subplot(gs[offset])
+    axr = fig.add_subplot(gs[offset + 1], sharex=ax)
+    axv = fig.add_subplot(gs[offset + 2], sharex=ax)
+    axd = fig.add_subplot(gs[offset + 3], sharex=ax)
+    axc = fig.add_subplot(gs[offset + 4], sharex=ax)
+    axe = fig.add_subplot(gs[offset + 5], sharex=ax)
+    if not include_trade_labels:
+        axi = fig.add_subplot(gs[6])
+        axi.axis("off")
 
     n = len(v)
     x = np.arange(n) + 0.5
@@ -1347,6 +1355,16 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
 
     ax.scatter([ex], [entry_px], s=130, marker="^" if long_trade else "v",
                color=entry_color, edgecolor="black", linewidth=0.7, zorder=7)
+    if include_trade_labels:
+        entry_text = (
+            f"ENTRY {_ts_ms(entry_dt)}  {_price_fmt(root, entry_px)}"
+            + (f"   ({n_legs} contracts)" if n_legs > 1 else "")
+            + f"\n{_entry_volatility_text(bars, entry_dt, bar_sec)}"
+        )
+        _add_scalp_trade_labels(
+            fig, gs, (ax_labels, ax, axr, axv, axd, axc, axe), exits, root, xpos,
+            entry_text, entry_dt, entry_px, entry_color,
+        )
 
     lo = min(float(v["Low"].min()), entry_px, float(exits["ExitPrice"].min()))
     hi = max(float(v["High"].max()), entry_px, float(exits["ExitPrice"].max()))

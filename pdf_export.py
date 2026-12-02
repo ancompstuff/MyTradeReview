@@ -14,10 +14,10 @@ from matplotlib.backends.backend_pdf import PdfPages
 from charting import create_trade_figure
 
 
-def _format_pdf_times(fig):
+def _format_pdf_times(fig, preserve_axes=()):
     fig.subplots_adjust(bottom=0.09)
     for axis in fig.axes:
-        if not axis.axison:
+        if not axis.axison and axis not in preserve_axes:
             for text in axis.texts:
                 text.set_transform(fig.transFigure)
                 text.set_position((0.07, 0.02))
@@ -191,7 +191,8 @@ def generate_daily_trade_pdf(
     """Write the overview, 15-minute context, statistics and trade plots to one PDF."""
     import tick_loader
     import config
-    from charting import create_day_figure, create_trade_figure, create_scalp_figure, create_market_figure
+    from charting import (create_day_figure, create_trade_figure, create_scalp_figure,
+                          create_market_figure, _create_group_trade_figure)
     from stats import create_stats_figure
 
     if day_trades is None or day_trades.empty:
@@ -282,18 +283,24 @@ def generate_daily_trade_pdf(
             try:
                 group_duration = max((group["ExitDT"].max() - trade["EntryDT"]).total_seconds(), 0.0)
                 fig = None
+                label_axes = ()
                 if tick_parquet is not None and group_duration <= config.SCALP_AUTO_MAX_SEC:
                     tick_size = config.TICK_SIZE.get(trade["Root"], 0.01)
                     span_trade = trade.copy()
                     span_trade["ExitDT"] = group["ExitDT"].max()
                     bars, view_start, view_end = tick_loader.prepare_scalp_bars(tick_parquet, span_trade, tick_size)
-                    fig = create_scalp_figure(trade, bars, view_start, view_end, tick_size, group=group)
+                    fig = create_scalp_figure(trade, bars, view_start, view_end, tick_size,
+                                              group=group, include_trade_labels=include_review_data)
+                    if include_review_data:
+                        label_axes = (fig.axes[0],)
+                elif include_review_data and len(group) > 1:
+                    fig = _create_group_trade_figure(market, trade, group)
                 else:
                     fig = create_trade_figure(market, trade)
 
+                _format_pdf_times(fig, preserve_axes=label_axes)
                 if include_review_data:
                     _add_review_data_panel(fig, trade)
-                _format_pdf_times(fig)
                 pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
                 plt.close(fig)
                 pages_written += 1

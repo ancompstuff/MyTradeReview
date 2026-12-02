@@ -1,9 +1,11 @@
 import unittest
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.patches import ConnectionPatch
 
 import config
@@ -11,6 +13,7 @@ from charting import (
     _add_bollinger_bands, _entry_volatility, _flow_state, _reference_bars, _scalp_oscillators,
     create_scalp_figure, open_scalp_chart,
 )
+from pdf_export import _add_review_data_panel, _format_pdf_times
 
 
 class ScalpExitLabelTests(unittest.TestCase):
@@ -287,6 +290,54 @@ class ScalpExitLabelTests(unittest.TestCase):
             self.assertGreater(boxes[1].x0, boxes[0].x1)
             self.assertAlmostEqual(boxes[1].y1, boxes[2].y1, delta=1)
             self.assertEqual(entry_label.get_fontweight(), "bold")
+
+        reviewed_fig = create_scalp_figure(
+            trade, bars, start, start + pd.Timedelta(seconds=20), 1.0,
+            group=legs, include_trade_labels=True,
+        )
+        _format_pdf_times(reviewed_fig, preserve_axes=(reviewed_fig.axes[0],))
+        _add_review_data_panel(reviewed_fig, pd.Series({
+            "process_grade": "Good", "setup": "Buy support",
+            "mistake_tag": "Chasing", "notes": "Review text",
+        }))
+        with PdfPages(BytesIO()) as pdf:
+            pdf.savefig(reviewed_fig, bbox_inches="tight")
+        FigureCanvasAgg(reviewed_fig).draw()
+        renderer = reviewed_fig.canvas.get_renderer()
+        labels, price = reviewed_fig.axes[:2]
+        self.assertEqual(len(labels.texts), 3)
+        self.assertIn("Avg candle rng:", labels.texts[0].get_text())
+        self.assertEqual(len([artist for artist in price.get_children()
+                              if isinstance(artist, ConnectionPatch)]), 3)
+        for label in labels.texts:
+            box = label.get_bbox_patch().get_window_extent(renderer)
+            self.assertGreater(box.y0, price.bbox.y1)
+            self.assertGreaterEqual(box.x0, labels.bbox.x0)
+            self.assertLessEqual(box.x1, labels.bbox.x1)
+        panel = reviewed_fig.axes[-1]
+        for text in panel.texts:
+            box = text.get_window_extent(renderer)
+            self.assertGreaterEqual(box.x0, panel.bbox.x0)
+            self.assertLessEqual(box.x1, panel.bbox.x1)
+            self.assertGreaterEqual(box.y0, panel.bbox.y0)
+            self.assertLessEqual(box.y1, panel.bbox.y1)
+
+        many_reviewed = create_scalp_figure(
+            trade, bars, start, start + pd.Timedelta(seconds=20), 1.0,
+            group=many_legs, include_trade_labels=True,
+        )
+        _format_pdf_times(many_reviewed, preserve_axes=(many_reviewed.axes[0],))
+        _add_review_data_panel(many_reviewed, pd.Series(dtype=str))
+        FigureCanvasAgg(many_reviewed).draw()
+        renderer = many_reviewed.canvas.get_renderer()
+        labels, price = many_reviewed.axes[:2]
+        boxes = [text.get_bbox_patch().get_window_extent(renderer) for text in labels.texts]
+        self.assertEqual(len(boxes), 13)
+        for i, box in enumerate(boxes):
+            self.assertGreater(box.y0, price.bbox.y1)
+            self.assertGreaterEqual(box.x0, labels.bbox.x0)
+            self.assertLessEqual(box.x1, labels.bbox.x1)
+            self.assertTrue(all(not box.overlaps(other) for other in boxes[i + 1:]))
 
         many_fig = figures[1]
         many_labels, many_price = many_fig.axes[:2]
