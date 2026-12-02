@@ -8,7 +8,7 @@ from matplotlib.patches import ConnectionPatch
 
 import config
 from charting import (
-    _entry_volatility, _flow_state, _scalp_oscillators,
+    _add_bollinger_bands, _entry_volatility, _flow_state, _reference_bars, _scalp_oscillators,
     create_scalp_figure, open_scalp_chart,
 )
 
@@ -16,31 +16,70 @@ from charting import (
 class ScalpExitLabelTests(unittest.TestCase):
     def test_entry_volatility_uses_completed_seconds_and_prior_baseline(self):
         start = pd.Timestamp("2026-10-23 09:00:00")
+        n = 16 * 60 + 2
         bars = pd.DataFrame({
-            "DateTime": pd.date_range(start, periods=902, freq="s"),
-            "High": [110.0] * 890 + [120.0] * 10 + [1000.0] * 2,
+            "DateTime": pd.date_range(start, periods=n, freq="s"),
+            "High": [110.0] * 900 + [120.0] * 60 + [100000.0] * 2,
             "Low": 100.0,
+            "Close": 100.0,
             "Ticks": 1,
         })
-        entry = start + pd.Timedelta(seconds=900, milliseconds=500)
-        self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
-        bars.loc[900:, "High"] = 100000.0
-        self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
+        entry = start + pd.Timedelta(minutes=16, milliseconds=500)
+        for interval in (15, 60):
+            with patch.object(config, "TRADE_REFERENCE_BAR_SEC", interval):
+                self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
+        with patch.object(config, "TRADE_REFERENCE_BAR_SEC", 1):
+            self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
+            self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=30), 1.0),
+                             (None, None))
+            self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=60), 1.0),
+                             (10.0, None))
+            self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=9), 1.0),
+                             (None, None))
+            self.assertEqual(_entry_volatility(bars, entry, 2.0), (None, None))
 
-        bars.loc[890:899, "High"] = 110.0
-        self.assertEqual(_entry_volatility(bars, entry, 1.0), (10.0, 50.0))
-        self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=30), 1.0),
-                         (10.0, None))
-        self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=9), 1.0),
-                         (None, None))
-        self.assertEqual(_entry_volatility(bars, entry, 2.0), (None, None))
+            bars.loc[960:, "High"] = 200000.0
+            self.assertEqual(_entry_volatility(bars, entry, 1.0), (20.0, 100.0))
+            bars.loc[900:959, "High"] = 110.0
+            self.assertEqual(_entry_volatility(bars, entry, 1.0), (10.0, 50.0))
+            bars.loc[:4, "Ticks"] = 0
+            self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=10), 1.0),
+                             (None, None))
+            self.assertEqual(_entry_volatility(bars, entry, 1.0), (10.0, None))
+            bars.loc[:4, "Ticks"] = 1
+            bars = bars.drop(index=950)
+            average, percentile = _entry_volatility(bars, entry, 1.0)
+            self.assertAlmostEqual(average, 590 / 60)
+            self.assertEqual(percentile, 0.0)
 
-        bars.loc[:4, "Ticks"] = 0
-        self.assertEqual(_entry_volatility(bars, start + pd.Timedelta(seconds=10), 1.0),
-                         (None, None))
-        self.assertEqual(_entry_volatility(bars, entry, 1.0), (10.0, None))
-        bars = bars.drop(index=895)
-        self.assertEqual(_entry_volatility(bars, entry, 1.0), (None, None))
+    def test_reference_interval_drives_bollinger_warmup_and_aggregation(self):
+        start = pd.Timestamp("2026-10-23 09:00:00")
+        n = 20 * 60 + 2
+        bars = pd.DataFrame({
+            "DateTime": pd.date_range(start, periods=n, freq="s"),
+            "Open": np.arange(n, dtype=float),
+            "High": np.arange(n, dtype=float) + 1,
+            "Low": np.arange(n, dtype=float) - 1,
+            "Close": np.arange(n, dtype=float),
+            "Ticks": 1,
+        })
+        for interval in (1, 15, 60):
+            with patch.object(config, "TRADE_REFERENCE_BAR_SEC", interval):
+                result = _add_bollinger_bands(bars.copy())
+            expected_ready = 20 * interval
+            self.assertTrue(pd.isna(result["BBUpper"].iloc[expected_ready - 1]))
+            self.assertTrue(np.isfinite(result["BBUpper"].iloc[expected_ready]))
+            self.assertEqual(result["BBIntervalSec"].iloc[expected_ready], interval)
+
+        with patch.object(config, "TRADE_REFERENCE_BAR_SEC", 15):
+            reference = _reference_bars(bars, 15)
+        self.assertEqual(reference.iloc[0]["DateTime"], start + pd.Timedelta(seconds=15))
+        self.assertEqual(reference.iloc[0]["Close"], 14)
+        self.assertEqual(reference.iloc[0]["High"], 15)
+        self.assertEqual(reference.iloc[0]["Low"], -1)
+        with patch.object(config, "TRADE_REFERENCE_BAR_SEC", 5):
+            with self.assertRaisesRegex(ValueError, "must be 1, 15, or 60"):
+                _add_bollinger_bands(bars.copy())
 
     def test_interactive_time_labels_remain_readable_when_resized(self):
         start = pd.Timestamp("2026-10-23 09:20:00")
@@ -68,7 +107,8 @@ class ScalpExitLabelTests(unittest.TestCase):
             figures.append(fig)
             return canvas
 
-        with (patch("charting.tk.Toplevel"), patch("charting._add_nav_bar"),
+        with (patch.object(config, "TRADE_REFERENCE_BAR_SEC", 1),
+              patch("charting.tk.Toplevel"), patch("charting._add_nav_bar"),
               patch("charting._chart_area"), patch("charting.FigureCanvasTkAgg", side_effect=canvas_for),
               patch("charting.NavigationToolbar2Tk")):
             open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=n), 1.0, group=legs)
@@ -144,23 +184,25 @@ class ScalpExitLabelTests(unittest.TestCase):
 
     def test_exit_labels_stay_outside_price_chart(self):
         start = pd.Timestamp("2026-10-23 09:20:00")
+        context = 900
+        total = 20 + context
         bars = pd.DataFrame({
-            "DateTime": pd.date_range(start, periods=20, freq="s"),
-            "Open": [100.0] * 20,
-            "High": [105.0] * 20,
-            "Low": [95.0] * 20,
-            "Close": [101.0] * 20,
-            "Qty": [10] * 20,
-            "Ticks": [1] * 20,
-            "VWAP": [100.0] * 20,
-            "BuyVol": [6] * 20,
-            "SellVol": [4] * 20,
-            "Delta": [2] * 20,
-            "CumDelta": list(range(20)),
-            "BullS": [False] * 20,
-            "BearS": [False] * 20,
-            "BullL": [False] * 20,
-            "BearL": [False] * 20,
+            "DateTime": pd.date_range(start - pd.Timedelta(seconds=context), periods=total, freq="s"),
+            "Open": [100.0] * total,
+            "High": [105.0] * total,
+            "Low": [95.0] * total,
+            "Close": [101.0] * total,
+            "Qty": [10] * total,
+            "Ticks": [1] * total,
+            "VWAP": [100.0] * total,
+            "BuyVol": [6] * total,
+            "SellVol": [4] * total,
+            "Delta": [2] * total,
+            "CumDelta": list(range(total)),
+            "BullS": [False] * total,
+            "BearS": [False] * total,
+            "BullL": [False] * total,
+            "BearL": [False] * total,
         })
         trade = pd.Series({
             "Root": "WIN", "Ativo": "WIN", "Side": "LONG",
@@ -199,7 +241,7 @@ class ScalpExitLabelTests(unittest.TestCase):
         fig = figures[0]
         entry_label = next(text for text in fig.axes[0].texts
                            if text.get_text().startswith("ENTRY "))
-        self.assertIn("Avg candle rng: N/A   15min Volty %tile: N/A",
+        self.assertIn("Avg candle rng: 10.0 pts   15min Volty %tile: N/A",
                       entry_label.get_text())
         self.assertEqual(fig.axes[6].get_ylabel(), "Flow vs price")
         pdf_fig = create_scalp_figure(
@@ -208,7 +250,7 @@ class ScalpExitLabelTests(unittest.TestCase):
         self.assertEqual(pdf_fig.axes[5].get_ylabel(), "Flow vs price")
         for price_ax in (fig.axes[1], pdf_fig.axes[0]):
             band = next(line for line in price_ax.lines
-                        if line.get_label() == "Bollinger Bands (20, 2 SD)")
+                        if line.get_label() == "Bollinger Bands (20 x 15s, 2 SD)")
             self.assertTrue(np.isfinite(band.get_ydata()).any())
             self.assertTrue(price_ax.collections)
         for chart, price_idx in ((fig, 1), (pdf_fig, 0)):

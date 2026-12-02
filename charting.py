@@ -67,13 +67,78 @@ def _rsi(series: pd.Series, period: int = RSI_PERIOD) -> pd.Series:
     return rsi.bfill()
 
 
+def _reference_bar_seconds() -> int:
+    interval = config.TRADE_REFERENCE_BAR_SEC
+    if type(interval) is not int or interval not in (1, 15, 60):
+        raise ValueError("TRADE_REFERENCE_BAR_SEC must be 1, 15, or 60.")
+    return interval
+
+
+def _reference_bars(bars: pd.DataFrame, interval_sec: int) -> pd.DataFrame:
+    """Aggregate one-second bars into completed, session-aligned reference bars."""
+    data = bars[["DateTime", "High", "Low", "Close", "Ticks"]].copy()
+    data["DateTime"] = pd.to_datetime(data["DateTime"])
+    data["SessionDate"] = data["DateTime"].dt.normalize()
+    data["PeriodEnd"] = data["DateTime"].dt.floor(f"{interval_sec}s") + pd.Timedelta(seconds=interval_sec)
+    observed = data.loc[data["Ticks"].gt(0)].groupby(
+        ["SessionDate", "PeriodEnd"], sort=True
+    ).agg(High=("High", "max"), Low=("Low", "min"), Close=("Close", "last"))
+
+    completed = []
+    for session_date, session in data.groupby("SessionDate", sort=True):
+        first = session["DateTime"].iloc[0]
+        last = session["DateTime"].iloc[-1]
+        first_end = first.ceil(f"{interval_sec}s") + pd.Timedelta(seconds=interval_sec)
+        last_end = last.floor(f"{interval_sec}s") + pd.Timedelta(seconds=interval_sec)
+        if first_end > last_end:
+            continue
+        ends = pd.date_range(first_end, last_end, freq=f"{interval_sec}s")
+        try:
+            reference = observed.xs(session_date, level="SessionDate").reindex(ends)
+        except KeyError:
+            reference = pd.DataFrame(index=ends, columns=["High", "Low", "Close"], dtype=float)
+        reference["Close"] = reference["Close"].ffill()
+        reference["High"] = reference["High"].fillna(reference["Close"])
+        reference["Low"] = reference["Low"].fillna(reference["Close"])
+        reference["SessionDate"] = session_date
+        reference.index.name = "DateTime"
+        completed.append(reference.reset_index())
+    if not completed:
+        return pd.DataFrame(columns=["DateTime", "High", "Low", "Close", "SessionDate"])
+    return pd.concat(completed, ignore_index=True)
+
+
 def _add_bollinger_bands(bars: pd.DataFrame) -> pd.DataFrame:
-    middle = bars["Close"].rolling(BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD).mean()
-    deviation = bars["Close"].rolling(
-        BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD
-    ).std(ddof=0)
-    bars["BBUpper"] = middle + BOLLINGER_STD_DEV * deviation
-    bars["BBLower"] = middle - BOLLINGER_STD_DEV * deviation
+    if "Ticks" not in bars:
+        middle = bars["Close"].rolling(BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD).mean()
+        deviation = bars["Close"].rolling(
+            BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD
+        ).std(ddof=0)
+        bars["BBUpper"] = middle + BOLLINGER_STD_DEV * deviation
+        bars["BBLower"] = middle - BOLLINGER_STD_DEV * deviation
+        return bars
+
+    interval = _reference_bar_seconds()
+    reference = _reference_bars(bars, interval)
+    middle = reference.groupby("SessionDate", sort=False)["Close"].transform(
+        lambda close: close.rolling(BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD).mean()
+    )
+    deviation = reference.groupby("SessionDate", sort=False)["Close"].transform(
+        lambda close: close.rolling(BOLLINGER_PERIOD, min_periods=BOLLINGER_PERIOD).std(ddof=0)
+    )
+    reference["BBUpper"] = middle + BOLLINGER_STD_DEV * deviation
+    reference["BBLower"] = middle - BOLLINGER_STD_DEV * deviation
+    reference["BBIntervalSec"] = interval
+    bands = pd.merge_asof(
+        bars[["DateTime"]].assign(SessionDate=pd.to_datetime(bars["DateTime"]).dt.normalize())
+        .sort_values("DateTime"),
+        reference[["DateTime", "SessionDate", "BBUpper", "BBLower", "BBIntervalSec"]]
+        .sort_values("DateTime"),
+        on="DateTime", by="SessionDate", direction="backward",
+    )
+    bars["BBUpper"] = bands["BBUpper"].to_numpy()
+    bars["BBLower"] = bands["BBLower"].to_numpy()
+    bars["BBIntervalSec"] = interval
     return bars
 
 
@@ -83,9 +148,13 @@ def _plot_bollinger_bands(ax, x, bars: pd.DataFrame) -> None:
     valid = np.isfinite(upper) & np.isfinite(lower)
     ax.fill_between(x, lower, upper, where=valid, color="#8b5cf6", alpha=0.10,
                     interpolate=False, zorder=1)
+    interval = bars["BBIntervalSec"].iloc[0] if "BBIntervalSec" in bars else None
+    period = (f"{BOLLINGER_PERIOD} x {interval}s" if interval is not None
+              else str(BOLLINGER_PERIOD))
     upper_line, = ax.plot(
         x, upper, color="#7c3aed", linewidth=0.9, linestyle="--",
-        label=f"Bollinger Bands ({BOLLINGER_PERIOD}, {BOLLINGER_STD_DEV} SD)", zorder=2
+        label=f"Bollinger Bands ({period}, {BOLLINGER_STD_DEV} SD)", zorder=2,
+        drawstyle="steps-post" if interval is not None else "default",
     )
     ax.plot(x, lower, color="#7c3aed", linewidth=0.9, linestyle="--",
             label="_nolegend_", zorder=2)
@@ -1113,31 +1182,43 @@ def _set_scalp_time_labels(ax, bars):
 
 
 def _entry_volatility(bars: pd.DataFrame, entry_dt, bar_sec: float):
-    """Measure completed one-second bars without using data from the entry second."""
-    if bar_sec != 1:
+    """Compare the last 60 seconds of ranges with the preceding 15 minutes."""
+    interval = _reference_bar_seconds()
+    if bar_sec != 1 or 60 % interval or 900 % interval:
         return None, None
 
     entry = pd.Timestamp(entry_dt)
-    boundary = entry.floor("s")
-    before = bars[(bars["DateTime"] >= entry.normalize()) & (bars["DateTime"] < boundary)]
-    if before.empty:
+    boundary = entry.floor(f"{interval}s")
+    reference = _reference_bars(bars, interval)
+    if reference.empty:
         return None, None
 
-    valid = before["Ticks"].gt(0).cummax()
-    ranges = (before["High"] - before["Low"]).where(valid)
-    ranges.index = before["DateTime"]
-    seconds = pd.date_range(end=boundary - pd.Timedelta(seconds=1), periods=900, freq="s")
-    history = ranges.reindex(seconds)
-    recent = history.iloc[-10:]
-    if recent.isna().any():
+    history = reference[
+        (reference["SessionDate"] == entry.normalize())
+        & (reference["DateTime"] <= boundary)
+    ].set_index("DateTime")
+    history["Range"] = history["High"] - history["Low"]
+    average_bars = 60 // interval
+    lookback_bars = 900 // interval
+    current = history.loc[
+        history.index > boundary - pd.Timedelta(seconds=60)
+    ]["Range"].tail(average_bars)
+    if len(current) != average_bars or current.isna().any():
         return None, None
 
-    average = float(recent.mean())
-    if history.isna().any():
+    average = float(current.mean())
+    baseline = history.loc[
+        (history.index > boundary - pd.Timedelta(seconds=960))
+        & (history.index <= boundary - pd.Timedelta(seconds=60))
+    ]["Range"].tail(lookback_bars)
+    if len(baseline) != lookback_bars or baseline.isna().any():
         return average, None
 
-    baseline = history.iloc[:-10].rolling(10, min_periods=10).mean().dropna()
-    percentile = 100.0 * ((baseline < average).sum() + 0.5 * (baseline == average).sum()) / len(baseline)
+    baseline_averages = baseline.rolling(average_bars, min_periods=average_bars).mean().dropna()
+    percentile = 100.0 * (
+        (baseline_averages < average).sum()
+        + 0.5 * (baseline_averages == average).sum()
+    ) / len(baseline_averages)
     return average, float(percentile)
 
 

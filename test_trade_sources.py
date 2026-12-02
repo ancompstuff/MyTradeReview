@@ -176,30 +176,40 @@ class TradeSourceTests(unittest.TestCase):
         sidebar = body.winfo_children()[0]
         toggle, panel = sidebar.winfo_children()
         fields = panel.winfo_children()
-        saved_notes, new_notes = [field for field in fields if isinstance(field, tk.Text)]
+        notes = [field for field in fields if isinstance(field, tk.Text)][0]
+        self.assertEqual(len([field for field in fields if isinstance(field, tk.Text)]), 1)
         grade = [field for field in fields if isinstance(field, ttk.Combobox)][0]
         setup = [field for field in fields if isinstance(field, ttk.Combobox)][1]
         self.assertEqual(list(setup.cget("values")), config.SETUPS)
         self.assertEqual(str(setup.cget("state")), "normal")
         save_button = [field for field in fields if isinstance(field, ttk.Button)][0]
-        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier")
+        self.assertEqual(notes.get("1.0", "end-1c"), "earlier")
 
         toggle.invoke()
         self.assertFalse(panel.winfo_manager())
         toggle.invoke()
         self.assertTrue(panel.winfo_manager())
         grade.set("A - Good process")
-        new_notes.insert("1.0", "new note")
+        notes.delete("1.0", tk.END)
+        notes.insert("1.0", "corrected earlier\n\nnew note")
         save_button.invoke()
-        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note")
+        self.assertEqual(notes.get("1.0", "end-1c"), "corrected earlier\n\nnew note")
         self.assertTrue(chart.save_pending_review())
-        self.assertEqual(window.trades.notes.tolist(), ["earlier\n\nnew note"] * 2)
+        self.assertEqual(window.trades.notes.tolist(), ["corrected earlier\n\nnew note"] * 2)
         self.assertEqual(window.trades.process_grade.tolist(), ["A - Good process"] * 2)
 
-        new_notes.insert("1.0", "one more")
+        notes.insert(tk.END, "\n\none more")
         save_button.invoke()
-        self.assertEqual(window.trades.notes.tolist(), ["earlier\n\nnew note\n\none more"] * 2)
+        self.assertEqual(notes.get("1.0", "end-1c"),
+                         "corrected earlier\n\nnew note\n\none more")
         self.assertEqual(len(load_reviews(path)), 2)
+        notes.delete("1.0", tk.END)
+        self.assertTrue(chart.save_pending_review())
+        self.assertEqual(window.trades.notes.tolist(), [""] * 2)
+        shared_review = load_reviews(path).set_index("trade_id").loc[review_id(trades.iloc[0])]
+        self.assertEqual(shared_review["notes"], "")
+        notes.insert("1.0", "corrected earlier\n\nnew note\n\none more")
+        save_button.invoke()
         chart.destroy()
 
         from matplotlib.figure import Figure
@@ -217,11 +227,12 @@ class TradeSourceTests(unittest.TestCase):
         self.assertEqual(len(sidebar_panels), 1)
         fields = sidebar_panels[0].winfo_children()
         combos = [field for field in fields if isinstance(field, ttk.Combobox)]
-        saved_notes, new_notes = [field for field in fields if isinstance(field, tk.Text)]
+        notes = [field for field in fields if isinstance(field, tk.Text)][0]
+        self.assertEqual(len([field for field in fields if isinstance(field, tk.Text)]), 1)
         self.assertEqual(combos[0].get(), "A - Good process")
         self.assertEqual(combos[1].get(), "setup")
-        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note\n\none more")
-        self.assertEqual(new_notes.get("1.0", "end-1c"), "")
+        self.assertEqual(notes.get("1.0", "end-1c"),
+                         "corrected earlier\n\nnew note\n\none more")
         chart.destroy()
 
         reloaded_trades, _ = self.load([
@@ -231,7 +242,7 @@ class TradeSourceTests(unittest.TestCase):
         reloaded = merge_reviews(reloaded_trades, load_reviews(path)).iloc[0]
         self.assertEqual(reloaded["process_grade"], "A - Good process")
         self.assertEqual(reloaded["setup"], "setup")
-        self.assertEqual(reloaded["notes"], "earlier\n\nnew note\n\none more")
+        self.assertEqual(reloaded["notes"], "corrected earlier\n\nnew note\n\none more")
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_chart_navigation_autosaves_and_blocks_on_error(self):
@@ -268,7 +279,9 @@ class TradeSourceTests(unittest.TestCase):
             window._add_chart_review_panel(chart, body, trade)
             panel = body.winfo_children()[0].winfo_children()[1]
             combos = [w for w in panel.winfo_children() if isinstance(w, ttk.Combobox)]
-            notes = [w for w in panel.winfo_children() if isinstance(w, tk.Text)][1]
+            notes_fields = [w for w in panel.winfo_children() if isinstance(w, tk.Text)]
+            self.assertEqual(len(notes_fields), 1)
+            notes = notes_fields[0]
             return chart, combos, notes
 
         with patch.object(window, "open_selected_chart") as open_chart:
@@ -300,7 +313,7 @@ class TradeSourceTests(unittest.TestCase):
             self.assertIn("second note", load_reviews(path)["notes"].tolist())
 
             chart, fields, notes = chart_for(first)
-            notes.insert("1.0", "extra note")
+            notes.insert(tk.END, "\n\nextra note")
             save_button = next(w for w in notes.master.winfo_children() if isinstance(w, ttk.Button))
             save_button.invoke()
             with patch.object(window, "_save_trade_review") as save:
@@ -309,7 +322,7 @@ class TradeSourceTests(unittest.TestCase):
             self.assertIn("first note\n\nextra note", load_reviews(path)["notes"].tolist())
 
             chart, fields, notes = chart_for(first)
-            notes.insert("1.0", "closing note")
+            notes.insert(tk.END, "\n\nclosing note")
             with patch.object(app, "save_review", side_effect=OSError("disk full")), \
                     patch.object(app.messagebox, "showerror") as error, \
                     patch.object(app.messagebox, "askyesno") as confirm:
@@ -317,7 +330,8 @@ class TradeSourceTests(unittest.TestCase):
                 error.assert_called_once()
                 confirm.assert_not_called()
             self.assertTrue(chart.winfo_exists())
-            self.assertEqual(notes.get("1.0", "end-1c"), "closing note")
+            self.assertEqual(notes.get("1.0", "end-1c"),
+                             "first note\n\nextra note\n\nclosing note")
             with patch.object(app.messagebox, "askyesno") as confirm:
                 chart.tk.call(chart.protocol("WM_DELETE_WINDOW"))
                 confirm.assert_not_called()

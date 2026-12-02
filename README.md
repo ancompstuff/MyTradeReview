@@ -87,15 +87,20 @@ midnight, and a panel above aggressive volume with 14-bar RSI and Williams %R.
 Williams %R is shifted from -100..0 to 0..100 so both lines share the 20/80
 reference levels. These indicators use the scalp bar interval and need enough
 prior bars to warm up; VWAP depends on the tick file covering the session.
-The scalp price chart also includes 20-bar, 2-standard-deviation Bollinger Bands;
-their calculations use the preceding context bars before the visible trade window.
+The scalp price chart also includes 20-bar, 2-standard-deviation Bollinger Bands.
+`config.TRADE_REFERENCE_BAR_SEC` selects the reference timeframe for these bands
+and the entry volatility values: choose 1, 15 (default), or 60 seconds. Bands
+are calculated from completed reference candles and update at each candle close.
+The day overview and minute-based trade charts continue to use their native
+1-minute candles because they are built from 1-minute market data.
 The scalp price scale includes VWAP, even when it is far from the candles.
-The scalp entry box shows the average high-low range of the ten completed
-one-second bars before entry, in price points, and its volatility percentile
-against rolling ten-second averages in the preceding 15 minutes. The current
-ten-second window is excluded from that comparison; ties count as half.
+The scalp entry box shows the average high-low range of completed reference
+candles covering the last 60 seconds before entry, in price points, and its
+volatility percentile against rolling 60-second averages in the preceding
+15 minutes. The current 60-second window is excluded from that comparison;
+ties count as half.
 These values are `N/A` when the required same-day tick history is unavailable,
-and are unavailable when the scalp bar interval is not one second.
+and are unavailable when the scalp chart is not using 1-second bars.
 The bottom "Flow vs price" panel shows who is aggressive (Buy/Sell) and whether price followed: green/red = price moved with the flow, magenta = buying absorbed (bearish), cyan = selling absorbed (bullish), blank = no clear flow (`config.FLOW_MIN_Z`).
 
 Vertical grid lines are shared between the RSI, price and volume panels so candles, time marks and volume bars line up visually.
@@ -132,14 +137,13 @@ output/trade_reviews.csv
 This means replacing the broker and market-data CSVs does not normally overwrite your manual reviews.
 
 The selected trade chart has a collapsible review panel on the right. All exits
-from the same entry share one review. Saving from the chart updates the grade,
-setup and tag, and appends the new notes to the saved notes. Existing individual
-contract reviews remain in the file; their distinct notes are combined until a
-shared entry review is saved. The most recently saved contract review supplies
-the initial grade, setup and tag. On reopening a chart, existing notes appear
-under **Saved notes**; **Add notes** is blank for new notes. Previous/next trade
-navigation and closing the chart automatically save changed review fields and
-new notes; if saving fails, the chart stays open.
+from the same entry share one review. The chart has a single editable **Notes**
+field containing the saved notes; edit, add to, or delete its contents, then
+save. Previous/next trade navigation and closing the chart automatically save
+changed review fields and notes; if saving fails, the chart stays open.
+Existing individual contract reviews remain in the file; their distinct notes
+are combined until a shared entry review is saved. The most recently saved
+contract review supplies the initial grade, setup and tag.
 
 The intended distinction is important:
 
