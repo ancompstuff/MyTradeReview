@@ -11,6 +11,7 @@ from tkinter import ttk, messagebox
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.patches import Rectangle, Patch, ConnectionPatch
+from matplotlib.ticker import FuncFormatter, Locator, MaxNLocator
 from matplotlib.transforms import blended_transform_factory
 
 import config
@@ -1023,6 +1024,32 @@ def _plot_scalp_oscillators(ax, x, bars):
     ax.legend(loc="upper left", fontsize=7, ncol=2, framealpha=0.8)
 
 
+class _ScalpTimeLocator(Locator):
+    def __init__(self, count):
+        super().__init__()
+        self.count = count
+
+    def __call__(self):
+        start, end = sorted(self.axis.get_view_interval())
+        bins = max(1, min(12, int(self.axis.axes.bbox.width / (0.65 * self.axis.figure.dpi))))
+        ticks = MaxNLocator(nbins=bins, integer=True, min_n_ticks=1).tick_values(start - 0.5, end - 0.5)
+        return ticks[(ticks >= 0) & (ticks < self.count)
+                     & (ticks + 0.5 >= start) & (ticks + 0.5 <= end)] + 0.5
+
+
+def _set_scalp_time_labels(ax, bars):
+    times = bars["DateTime"].dt.strftime("%H:%M:%S").tolist()
+    ax.xaxis.set_major_locator(_ScalpTimeLocator(len(times)))
+    ax.xaxis.set_major_formatter(FuncFormatter(
+        lambda value, _: times[int(round(value - 0.5))]
+        if 0 <= int(round(value - 0.5)) < len(times) else ""
+    ))
+    ax.tick_params(axis="x", labelsize=8, labelrotation=45)
+    for label in ax.get_xticklabels():
+        label.set_horizontalalignment("right")
+        label.set_rotation_mode("anchor")
+
+
 def _flow_summary_lines(bars: pd.DataFrame, trade: pd.Series, bar_sec: float):
     entry = pd.Timestamp(trade["EntryDT"])
     entry_bar = entry.floor(pd.Timedelta(seconds=bar_sec))
@@ -1256,7 +1283,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_text)
 
     fig = Figure(figsize=(14, 9.5), dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(8, 1, height_ratios=[0.4 * len(exits), 9.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
+    gs = fig.add_gridspec(7, 1, height_ratios=[0.4 * len(exits), 9.0, 1.5, 1.0, 1.0, 1.0, 1.0], hspace=0.04)
     ax_labels = fig.add_subplot(gs[0])
     ax = fig.add_subplot(gs[1])
     axr = fig.add_subplot(gs[2], sharex=ax)
@@ -1264,8 +1291,6 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     axd = fig.add_subplot(gs[4], sharex=ax)
     axc = fig.add_subplot(gs[5], sharex=ax)
     axe = fig.add_subplot(gs[6], sharex=ax)
-    axi = fig.add_subplot(gs[7])
-    axi.axis("off")
 
     n = len(v)
     x = np.arange(n) + 0.5
@@ -1378,10 +1403,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     for a in (ax, axr, axv, axd, axc):
         a.tick_params(labelbottom=False)
 
-    step = max(1, int(round(15 / bar_sec)))
-    ticks = list(range(0, n, step))
-    axe.set_xticks([t + 0.5 for t in ticks])
-    axe.set_xticklabels([v.iloc[t]["DateTime"].strftime("%H:%M:%S") for t in ticks], fontsize=8)
+    _set_scalp_time_labels(axe, v)
 
     result_word = "WIN" if total_pl > 0 else "LOSS" if total_pl < 0 else "FLAT"
     hold_sec = (last_exit - entry_dt).total_seconds()
@@ -1395,17 +1417,10 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     flow_trade = trade.copy()
     flow_trade["EntryDT"] = entry_dt
     lines = _flow_summary_lines(bars, flow_trade, bar_sec)
-    if n_legs > 1:
-        wins_n = int((legs["PL"] > 0).sum())
-        loss_n = int((legs["PL"] < 0).sum())
-        lines.append(
-            f"Contracts: {n_legs}   wins {wins_n}   losses {loss_n}   "
-            f"best R$ {legs['PL'].max():.2f}   worst R$ {legs['PL'].min():.2f}"
-        )
     if lines:
-        axi.text(0.01, 0.40, "\n".join(lines), va="center", ha="left", fontsize=9.5, transform=axi.transAxes)
+        fig.text(0.07, 0.02, "\n".join(lines), va="bottom", ha="left", fontsize=9.5)
 
-    fig.subplots_adjust(left=0.07, right=0.985, top=0.955, bottom=0.05)
+    fig.subplots_adjust(left=0.07, right=0.985, top=0.955, bottom=0.20 if lines else 0.14)
     chart_area = _chart_area(win, review_panel)
     canvas = FigureCanvasTkAgg(fig, master=chart_area)
     canvas.draw()
