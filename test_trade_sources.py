@@ -215,7 +215,23 @@ class TradeSourceTests(unittest.TestCase):
             if isinstance(widget, ttk.LabelFrame) and widget.cget("text") == "Entry review"
         ]
         self.assertEqual(len(sidebar_panels), 1)
+        fields = sidebar_panels[0].winfo_children()
+        combos = [field for field in fields if isinstance(field, ttk.Combobox)]
+        saved_notes, new_notes = [field for field in fields if isinstance(field, tk.Text)]
+        self.assertEqual(combos[0].get(), "A - Good process")
+        self.assertEqual(combos[1].get(), "setup")
+        self.assertEqual(saved_notes.get("1.0", "end-1c"), "earlier\n\nnew note\n\none more")
+        self.assertEqual(new_notes.get("1.0", "end-1c"), "")
         chart.destroy()
+
+        reloaded_trades, _ = self.load([
+            order("NELO.1", "C", day + "09:00:00", day + "09:00:01", "100"),
+            order("NELO.2", "V", day + "09:01:00", day + "09:01:01", "110"),
+        ])
+        reloaded = merge_reviews(reloaded_trades, load_reviews(path)).iloc[0]
+        self.assertEqual(reloaded["process_grade"], "A - Good process")
+        self.assertEqual(reloaded["setup"], "setup")
+        self.assertEqual(reloaded["notes"], "earlier\n\nnew note\n\none more")
 
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_chart_navigation_autosaves_and_blocks_on_error(self):
