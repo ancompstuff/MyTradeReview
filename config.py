@@ -2,9 +2,17 @@
 
 from pathlib import Path
 
-BASE_DIR = Path(r"G:\TradingSystemTesting")
-DATA_DIR = Path(r"G:\TradingSystemTesting\Trade_by_trade_for_Python")
-OUTPUT_DIR = Path(r"G:\TradingSystemTesting\Review_pdf")
+_REPO_DIR = Path(__file__).resolve().parent
+_G_BASE = Path(r"G:\TradingSystemTesting")
+
+if _G_BASE.exists():
+    BASE_DIR = _G_BASE
+    DATA_DIR = BASE_DIR / "Trade_by_trade_for_Python"
+    OUTPUT_DIR = BASE_DIR / "Review_pdf"
+else:
+    BASE_DIR = _REPO_DIR
+    DATA_DIR = BASE_DIR / "data"
+    OUTPUT_DIR = BASE_DIR / "output"
 
 # Reviews output
 REVIEWS_FILE = OUTPUT_DIR / "trade_reviews.csv"

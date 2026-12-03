@@ -17,6 +17,95 @@ from pdf_export import _add_review_data_panel, _format_pdf_times
 
 
 class ScalpExitLabelTests(unittest.TestCase):
+    def test_pdf_absorption_flow_and_title_match_interactive(self):
+        start = pd.Timestamp("2026-10-23 09:20:00")
+        n = 100
+        bars = pd.DataFrame({
+            "DateTime": pd.date_range(start, periods=n, freq="s"),
+            "Open": 100.0, "High": 105.0, "Low": 95.0, "Close": 101.0,
+            "Qty": 10, "Ticks": 1, "VWAP": 100.0,
+            "BuyVol": 6, "SellVol": 4, "Delta": 2, "CumDelta": np.arange(n) * 2,
+            "BullS": False, "BearS": False, "BullL": False, "BearL": False,
+        })
+        for column, first in (("BullS", 4), ("BearS", 8), ("BullL", 12), ("BearL", 16)):
+            bars.loc[first:first + 2, column] = True
+        trade = pd.Series({
+            "Root": "WIN", "Ativo": "WIN", "Side": "LONG",
+            "EntryDT": start + pd.Timedelta(seconds=30, milliseconds=123), "EntryPrice": 100.0,
+            "ExitDT": start + pd.Timedelta(seconds=45, milliseconds=456),
+            "ExitPrice": 105.0, "PL": 20.0,
+        })
+        other = trade.copy()
+        other["ExitDT"] += pd.Timedelta(seconds=10)
+        legs = pd.DataFrame([trade, other])
+        figures = []
+
+        def canvas_for(fig, master):
+            canvas = FigureCanvasAgg(fig)
+            canvas.get_tk_widget = lambda: MagicMock()
+            figures.append(fig)
+            return canvas
+
+        def bands(axis):
+            return [(patch.get_alpha(), patch.get_facecolor(), patch.get_path().vertices.tolist())
+                    for patch in axis.patches if patch.get_alpha() in (0.13, 0.55)]
+
+        for enabled in (False, True):
+            with (patch.object(config, "SHOW_ABSORPTION_BANDS", enabled),
+                  patch.object(config, "SHOW_FLOW_TEXT", enabled),
+                  patch("charting.tk.Toplevel"), patch("charting._add_nav_bar"),
+                  patch("charting._chart_area"),
+                  patch("charting.FigureCanvasTkAgg", side_effect=canvas_for),
+                  patch("charting.NavigationToolbar2Tk")):
+                open_scalp_chart(None, trade, bars, start, start + pd.Timedelta(seconds=n),
+                                 1.0, group=legs)
+                interactive = figures[-1]
+                for labels in (False, True):
+                    pdf = create_scalp_figure(trade, bars, start, start + pd.Timedelta(seconds=n),
+                                              1.0, group=legs, include_trade_labels=labels)
+                    price = pdf.axes[int(labels)]
+                    volume = pdf.axes[int(labels) + 2]
+                    self.assertEqual(bands(price), bands(interactive.axes[1]))
+                    self.assertEqual(bands(volume), bands(interactive.axes[3]))
+                    self.assertEqual(len(bands(price)), 4 if enabled else 0)
+                    self.assertEqual(len(bands(volume)), 2 if enabled else 0)
+                    self.assertEqual(
+                        [text.get_text() for text in price.get_legend().get_texts()],
+                        [text.get_text() for text in interactive.axes[1].get_legend().get_texts()],
+                    )
+                    self.assertEqual(pdf._suptitle.get_text(), interactive._suptitle.get_text())
+                    self.assertIn("Last exit 09:20:55.456  Hold 25s", pdf._suptitle.get_text())
+                    _format_pdf_times(pdf, preserve_axes=(pdf.axes[0],) if labels else ())
+                    if labels:
+                        _add_review_data_panel(pdf, pd.Series(dtype=str))
+                    with PdfPages(BytesIO()) as output:
+                        output.savefig(pdf, bbox_inches="tight")
+                    FigureCanvasAgg(pdf).draw()
+                    renderer = pdf.canvas.get_renderer()
+                    summaries = [text for text in pdf.texts
+                                 if text.get_text().startswith("Delta before entry:")]
+                    self.assertEqual(len(summaries), int(enabled))
+                    if summaries:
+                        summary = summaries[0].get_window_extent(renderer)
+                        summary_text = summaries[0].get_text().replace("\n", " ")
+                        self.assertIn("Cum delta at entry: +58", summary_text)
+                        for flag in ("selling absorbed (5s)", "buying absorbed (5s)",
+                                     "accumulation (60s)", "distribution (60s)"):
+                            self.assertIn(flag, summary_text)
+                        self.assertGreater(summary.y0, pdf.axes[0].bbox.y1)
+                        self.assertLess(summary.y1, pdf._suptitle.get_window_extent(renderer).y0)
+                        self.assertLess(summary.x1, pdf.axes[-1].bbox.x0 if labels else pdf.bbox.x1)
+                    self.assertEqual(len(pdf.axes[0].texts) if labels else 0, 3 if labels else 0)
+
+        first_trade = trade.copy()
+        first_trade["EntryDT"] = start
+        with patch.object(config, "SHOW_FLOW_TEXT", True):
+            pdf = create_scalp_figure(first_trade, bars, start, start + pd.Timedelta(seconds=n), 1.0)
+        self.assertIn("No flow data before entry.", [text.get_text() for text in pdf.texts])
+        with patch.object(config, "SHOW_FLOW_TEXT", False):
+            pdf = create_scalp_figure(first_trade, bars, start, start + pd.Timedelta(seconds=n), 1.0)
+        self.assertNotIn("No flow data before entry.", [text.get_text() for text in pdf.texts])
+
     def test_entry_volatility_uses_completed_seconds_and_prior_baseline(self):
         start = pd.Timestamp("2026-10-23 09:00:00")
         n = 16 * 60 + 2

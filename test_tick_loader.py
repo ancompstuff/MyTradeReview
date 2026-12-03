@@ -35,6 +35,73 @@ class BollingerBandTests(unittest.TestCase):
 
 
 class TickDateTests(unittest.TestCase):
+    def test_aggressor_classification_and_cumulative_delta_across_midnight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick_file = root / "ticks.csv"
+            tick_file.write_text(
+                "WINFUT;24/11/26;23:59:55;Buyer;100;10;Seller; Buy \n"
+                "WINFUT;24/11/26;23:59:56;Buyer;100;3;Seller;SELL\n"
+                "WINFUT;24/11/26;23:59:58;Buyer;100;4;Seller;comprador\n"
+                "WINFUT;24/11/26;23:59:59;Buyer;100;2;Seller; Vendedor \n"
+                "WINFUT;25/11/26;00:00:00;Buyer;100;5;Seller;Direto\n"
+                "WINFUT;25/11/26;00:00:00;Buyer;100;2;Seller;\n"
+                "WINFUT;25/11/26;00:00:01;Buyer;100;6;Seller;BUY\n"
+                "WINFUT;25/11/26;00:00:02;Buyer;100;1;Seller;sell\n",
+                encoding="latin-1",
+            )
+            with (patch.object(config, "TICK_CACHE_DIR", root / "cache"),
+                  patch.object(config, "SCALP_PRE_SEC", 1),
+                  patch.object(config, "SCALP_POST_SEC", 2),
+                  patch.object(config, "SCALP_CONTEXT_SEC", 1),
+                  patch.object(config, "SCALP_MIN_VIEW_SEC", 2)):
+                parquet = tick_loader.ensure_parquet(tick_file)
+                start = pd.Timestamp("2026-11-24 23:59:55")
+                end = pd.Timestamp("2026-11-25 00:00:03")
+                all_bars = tick_loader._load_bars(parquet, start, end, 1)
+                self.assertEqual(all_bars["BuyVol"].sum(), 20)
+                self.assertEqual(all_bars["SellVol"].sum(), 6)
+                self.assertEqual(all_bars["OtherVol"].sum(), 7)
+                self.assertEqual(
+                    (all_bars["BuyVol"] + all_bars["SellVol"] + all_bars["OtherVol"]).sum(),
+                    all_bars["Qty"].sum(),
+                )
+                self.assertEqual(tick_loader._cum_delta_before(parquet, start + pd.Timedelta(seconds=4)), 11)
+                entry = pd.Timestamp("2026-11-25 00:00:01")
+                bars, _, _ = tick_loader.prepare_scalp_bars(
+                    parquet, pd.Series({"EntryDT": entry, "ExitDT": entry}), 1
+                )
+                self.assertEqual(bars["CumDelta"].tolist(), [9, 0, 6, 5])
+
+    def test_trade_chart_anchors_and_limits_use_execution_prices(self):
+        dates = pd.date_range("2026-11-24 09:00", periods=3, freq="min")
+        market = add_market_indicators(pd.DataFrame({
+            "DateTime": dates, "Open": [100.0] * 3, "High": [105.0] * 3,
+            "Low": [95.0] * 3, "Close": [101.0] * 3,
+            "Quantity": [1] * 3, "Volume": [100.0] * 3,
+        }))
+        for side, entry_price, exit_price in (("LONG", 90.0, 120.0), ("SHORT", 120.0, 90.0)):
+            trade = pd.Series({
+                "Root": "WIN", "Ativo": "WINFUT", "Side": side,
+                "EntryDT": dates[0], "ExitDT": dates[1],
+                "EntryPrice": entry_price, "ExitPrice": exit_price,
+                "Qty": 1, "PL": 1.0, "Duration": "1 min",
+            })
+            fig = create_trade_figure(market, trade)
+            ax = fig.axes[1]
+            annotations = [text for text in ax.texts if text.get_text().startswith(("ENTRY", "EXIT"))]
+            self.assertEqual([text.xy[1] for text in annotations], [entry_price, exit_price])
+            box = next(patch for patch in ax.patches if patch.get_label() == "Trade Box")
+            self.assertEqual(box.get_y(), min(entry_price, exit_price))
+            self.assertEqual(box.get_height(), abs(entry_price - exit_price))
+            self.assertLess(ax.get_ylim()[0], min(entry_price, exit_price))
+            self.assertGreater(ax.get_ylim()[1], max(entry_price, exit_price))
+            grouped = _create_group_trade_figure(market, trade, pd.DataFrame([trade, trade]))
+            self.assertLess(grouped.axes[1].get_ylim()[0], min(entry_price, exit_price))
+            self.assertGreater(grouped.axes[1].get_ylim()[1], max(entry_price, exit_price))
+            plt.close(fig)
+            plt.close(grouped)
+
     def test_scalp_vwap_uses_all_session_ticks_and_resets_each_day(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

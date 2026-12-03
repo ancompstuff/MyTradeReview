@@ -1,4 +1,5 @@
 import os
+import runpy
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,21 @@ import file_picker
 
 
 class SettingsTests(unittest.TestCase):
+    def test_default_paths_follow_external_directory_availability(self):
+        config_path = Path(config.__file__).resolve()
+        for external_exists in (False, True):
+            with self.subTest(external_exists=external_exists), patch.object(Path, "exists", return_value=external_exists):
+                settings = runpy.run_path(str(config_path))
+            base = Path(r"G:\TradingSystemTesting") if external_exists else config_path.parent
+            data_name = "Trade_by_trade_for_Python" if external_exists else "data"
+            output_name = "Review_pdf" if external_exists else "output"
+            self.assertEqual(settings["BASE_DIR"], base)
+            self.assertEqual(settings["DATA_DIR"], base / data_name)
+            self.assertEqual(settings["OUTPUT_DIR"], base / output_name)
+            self.assertEqual(settings["SETTINGS_FILE"], base / "last_selection.json")
+            self.assertEqual(settings["REVIEWS_FILE"], base / output_name / "trade_reviews.csv")
+            self.assertEqual(settings["TICK_CACHE_DIR"], base / "cache" / "ticks")
+
     @unittest.skipUnless(os.environ.get("DISPLAY"), "GUI test requires a display")
     def test_setup_choices_and_custom_values_save(self):
         import app

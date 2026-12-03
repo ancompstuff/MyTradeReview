@@ -128,13 +128,16 @@ For each entry you can save:
 Choose a setup from the dropdown or type a custom one. Edit `SETUPS` in
 `config.py` to change the dropdown choices, then restart the app.
 
-These reviews are stored separately in:
+By default, these reviews are stored separately in:
 
 ```text
 output/trade_reviews.csv
 ```
 
-This means replacing the broker and market-data CSVs does not normally overwrite your manual reviews.
+When `G:\TradingSystemTesting` exists, the default is instead
+`G:\TradingSystemTesting\Review_pdf\trade_reviews.csv`. You can select a
+different reviews file in the file picker. Replacing the broker and market-data
+CSVs does not normally overwrite your manual reviews.
 
 The selected trade chart has a collapsible review panel on the right. All exits
 from the same entry share one review. The chart has a single editable **Notes**
@@ -175,6 +178,13 @@ MyTradeReview/
 ```
 
 `.venv/` is normally also present locally after the PyCharm virtual environment is created, but it should not be committed to GitHub.
+
+On Windows, if `G:\TradingSystemTesting` exists, the application uses
+`Trade_by_trade_for_Python` there for default input files and `Review_pdf` for
+output. Settings and tick caches are stored under that directory as well.
+Otherwise, defaults use the repository's `data/`, `output/`,
+`last_selection.json`, and `cache/ticks/`. The file picker remembers selected
+paths, which may override these defaults.
 
 ## PyCharm setup
 
@@ -223,7 +233,9 @@ python app.py
 
 ## Data files
 
-The program expects three CSV files in `data/`:
+The default input directory is `data/`, or
+`G:\TradingSystemTesting\Trade_by_trade_for_Python` when that directory's
+parent exists. The default filenames are:
 
 ```text
 operations2026.csv
@@ -285,7 +297,7 @@ When you have newer trades:
 1. Export an updated operations file from Profit.
 2. Export/update the WINFUT 1-minute file.
 3. Export/update the WDOFUT 1-minute file.
-4. Replace the three CSVs in `data/` while keeping the same filenames.
+4. Replace the three CSVs in your selected input directory while keeping the same filenames.
 5. Click `Reload files` in the program, or restart it.
 
 If you prefer different filenames, change the file paths in `config.py`.

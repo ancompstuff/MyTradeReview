@@ -13,6 +13,9 @@ import config
 
 TICK_CACHE_VERSION = 2
 
+_BUY_AGGRESSOR = "lower(trim(aggressor)) IN ('comprador', 'buy')"
+_SELL_AGGRESSOR = "lower(trim(aggressor)) IN ('vendedor', 'sell')"
+
 
 def _q(path: Path) -> str:
     return str(path).replace("\\", "/").replace("'", "''")
@@ -109,19 +112,11 @@ def _load_bars(parquet: Path, t0: pd.Timestamp, t1: pd.Timestamp, bar_sec: int) 
                    last(price ORDER BY ts, seq) AS Close,
                    sum(qty) AS Qty,
                    sum(price * qty) AS PriceQty,
-                                       sum(CASE
-                            WHEN lower(trim(aggressor)) IN ('comprador', 'buy')
-                            THEN qty ELSE 0
-                        END) AS BuyVol,
-                    sum(CASE
-                            WHEN lower(trim(aggressor)) IN ('vendedor', 'sell')
-                            THEN qty ELSE 0
-                        END) AS SellVol,
-                    sum(CASE
-                            WHEN lower(trim(aggressor)) IN ('rlp', 'leilão', 'leilao')
-                                 OR COALESCE(trim(aggressor), '') = ''
-                            THEN qty ELSE 0
-                        END) AS OtherVol,
+                   sum(CASE WHEN {_BUY_AGGRESSOR} THEN qty ELSE 0 END) AS BuyVol,
+                   sum(CASE WHEN {_SELL_AGGRESSOR} THEN qty ELSE 0 END) AS SellVol,
+                   sum(CASE WHEN COALESCE({_BUY_AGGRESSOR}, false)
+                                  OR COALESCE({_SELL_AGGRESSOR}, false)
+                            THEN 0 ELSE qty END) AS OtherVol,
                    count(*) AS Ticks
             FROM read_parquet('{_q(parquet)}')
             WHERE ts >= ? AND ts < ?
@@ -163,8 +158,8 @@ def _cum_delta_before(parquet: Path, t0: pd.Timestamp) -> float:
     con = duckdb.connect()
     try:
         r = con.execute(f"""
-            SELECT COALESCE(sum(CASE WHEN aggressor = 'Comprador' THEN qty
-                                     WHEN aggressor = 'Vendedor'  THEN -qty
+            SELECT COALESCE(sum(CASE WHEN {_BUY_AGGRESSOR} THEN qty
+                                     WHEN {_SELL_AGGRESSOR} THEN -qty
                                      ELSE 0 END), 0)
             FROM read_parquet('{_q(parquet)}')
             WHERE ts >= ? AND ts < ?
@@ -215,7 +210,7 @@ def prepare_scalp_bars(parquet: Path, trade: pd.Series, tick_size: float):
     bars["VWAP"] = cumulative_price_qty.div(cumulative_qty.replace(0, np.nan))
 
     bars["Delta"] = bars["BuyVol"] - bars["SellVol"]
-    bars["CumDelta"] = _cum_delta_before(parquet, ctx_start) + bars["Delta"].cumsum()
+    bars["CumDelta"] = bars["Delta"].groupby(days).cumsum() + initial_day * _cum_delta_before(parquet, ctx_start)
 
     for name, sec, ticks in (("S", config.ABS_SHORT_SEC, config.ABS_SHORT_MAX_TICKS),
                              ("L", config.ABS_LONG_SEC, config.ABS_LONG_MAX_TICKS)):

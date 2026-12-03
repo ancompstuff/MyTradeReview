@@ -425,8 +425,8 @@ def _create_group_trade_figure(market: pd.DataFrame, selected_trade: pd.Series, 
         zorder=9
     )
 
-    visible_low = float(window["Low"].min())
-    visible_high = float(window["High"].max())
+    visible_low = min(float(window["Low"].min()), entry_price, float(group_df["ExitPrice"].min()))
+    visible_high = max(float(window["High"].max()), entry_price, float(group_df["ExitPrice"].max()))
     visible_span = max(visible_high - visible_low, 1.0)
     ax.set_ylim(visible_low - visible_span * 0.05, visible_high + visible_span * 0.16)
     ax.set_ylabel("Price")
@@ -477,7 +477,7 @@ def _create_group_trade_figure(market: pd.DataFrame, selected_trade: pd.Series, 
 
 
 def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
-    day, window, entry_bar_pos, exit_bar_pos = get_trade_window(market, trade)
+    day, window, _, _ = get_trade_window(market, trade)
     metrics = trade_metrics(day, trade)
     root = trade["Root"]
 
@@ -528,13 +528,8 @@ def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
     entry_x = _fractional_x(window, trade["EntryDT"])
     exit_x = _fractional_x(window, trade["ExitDT"])
 
-    entry_bar = day.iloc[entry_bar_pos]
-    candle_entry_p = float(entry_bar["Open"])
-
-    is_long = trade["Side"] == "LONG"
-    pts_change = (float(trade["ExitPrice"]) - float(trade["EntryPrice"])) if is_long else (
-            float(trade["EntryPrice"]) - float(trade["ExitPrice"]))
-    candle_exit_p = candle_entry_p + (pts_change if is_long else -pts_change)
+    candle_entry_p = float(trade["EntryPrice"])
+    candle_exit_p = float(trade["ExitPrice"])
 
     box_x = entry_x
     box_w = max(exit_x - entry_x, 0.25)
@@ -553,8 +548,8 @@ def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
 
     _annotate_trade_points(ax, trade, entry_x, exit_x, candle_entry_p, candle_exit_p, len(window))
 
-    visible_low = float(window["Low"].min())
-    visible_high = float(window["High"].max())
+    visible_low = min(float(window["Low"].min()), candle_entry_p, candle_exit_p)
+    visible_high = max(float(window["High"].max()), candle_entry_p, candle_exit_p)
     visible_span = max(visible_high - visible_low, 1.0)
     ax.set_ylim(visible_low - visible_span * 0.30, visible_high + visible_span * 0.15)
 
@@ -1268,6 +1263,8 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                         tick_size: float, group: pd.DataFrame | None = None,
                         include_trade_labels: bool = False):
     """Build a grouped scalp trade chart without creating a Tkinter window."""
+    import textwrap
+
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
     bars = _add_bollinger_bands(
         _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
@@ -1328,9 +1325,8 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                                facecolor="white" if c >= o else "black",
                                edgecolor="black", linewidth=0.5, zorder=3))
 
-    _plot_bollinger_bands(ax, x, v)
-    ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
-    ax.legend(loc="upper right", fontsize=8)
+    bb_line = _plot_bollinger_bands(ax, x, v)
+    vwap_line, = ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
     _plot_scalp_oscillators(axr, x, v)
 
     if config.SHOW_ABSORPTION_BANDS:
@@ -1340,6 +1336,18 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
         for s, e in _runs(v["BearS"].values):
             for a in (ax, axv):
                 a.axvspan(s, e, color="#c026d3", alpha=0.13, zorder=0)
+        for s, e in _runs(v["BullL"].values):
+            ax.axvspan(s, e, ymin=0.95, ymax=1.0, color="#0891b2", alpha=0.55, zorder=1)
+        for s, e in _runs(v["BearL"].values):
+            ax.axvspan(s, e, ymin=0.95, ymax=1.0, color="#c026d3", alpha=0.55, zorder=1)
+
+    legend_handles = [vwap_line, bb_line]
+    if config.SHOW_ABSORPTION_BANDS:
+        legend_handles += [
+            Patch(color="#0891b2", alpha=0.4, label="Selling absorbed (bullish)"),
+            Patch(color="#c026d3", alpha=0.4, label="Buying absorbed (bearish)"),
+        ]
+    ax.legend(handles=legend_handles, loc="upper left", fontsize=8, framealpha=0.9)
 
     entry_color = "#15803d" if long_trade else "#b91c1c"
     ex = xpos(entry_dt)
@@ -1409,9 +1417,25 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     axe.set_xticklabels([v.iloc[t]["DateTime"].strftime("%H:%M:%S") for t in ticks], fontsize=8)
 
     result_word = "WIN" if total_pl > 0 else "LOSS" if total_pl < 0 else "FLAT"
-    fig.suptitle(f"{trade['Ativo']}  {entry_dt:%d/%m/%Y}   {side}   Qty {n_legs}   P/L R$ {total_pl:.2f} ({result_word})",
-                 x=0.07, ha="left", fontsize=12, fontweight="bold", y=0.985)
-    fig.subplots_adjust(left=0.07, right=0.985, top=0.955, bottom=0.05)
+    hold_sec = (last_exit - entry_dt).total_seconds()
+    fig.suptitle(
+        f"{trade['Ativo']}  {entry_dt:%d/%m/%Y}   {side}   Qty {n_legs}   "
+        f"P/L R$ {total_pl:.2f} ({result_word})   Entry {_ts_ms(entry_dt)}  "
+        f"Last exit {_ts_ms(last_exit)}  Hold {hold_sec:.0f}s",
+        x=0.07, ha="left", fontsize=10, fontweight="bold", y=0.985,
+    )
+    flow_trade = trade.copy()
+    flow_trade["EntryDT"] = entry_dt
+    lines = _flow_summary_lines(bars, flow_trade, bar_sec) if config.SHOW_FLOW_TEXT else []
+    top = 0.955
+    if lines:
+        wrapped = [part for line in lines for part in textwrap.wrap(
+            line, width=70 if include_trade_labels else 105,
+            break_long_words=False, break_on_hyphens=False,
+        )]
+        fig.text(0.07, 0.958, "\n".join(wrapped), va="top", ha="left", fontsize=8)
+        top = 0.958 - len(wrapped) * 10 / (fig.get_figheight() * 72) - 0.01
+    fig.subplots_adjust(left=0.07, right=0.985, top=top, bottom=0.05)
     return fig
 
 
