@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import smtplib
 import warnings
 
 warnings.filterwarnings(
@@ -610,13 +611,32 @@ class TradeReviewApp(tk.Tk):
                 markets_15min=self.markets_15min,
                 include_review_data=include_review_data,
             )
+            from pdf_email import send_pdf_email
+
+            try:
+                send_pdf_email(result, report_name)
+            except (OSError, RuntimeError, smtplib.SMTPException) as exc:
+                messagebox.showwarning(
+                    "PDF saved; email not sent",
+                    f"Saved: {result}\n\nCould not email the PDF to "
+                    f"andystradingstuff@gmail.com:\n{exc}",
+                    parent=self,
+                )
+                self.status_var.set("PDF created; email failed.")
+                return
             if problems:
                 messagebox.showwarning(
                     "PDF created with warnings",
-                    f"Saved: {result}\n\n{len(problems)} issue(s):\n" + "\n".join(problems[:10]),
+                    f"Saved and emailed to andystradingstuff@gmail.com: {result}\n\n"
+                    f"{len(problems)} issue(s):\n" + "\n".join(problems[:10]),
+                    parent=self,
                 )
             else:
-                messagebox.showinfo("PDF created", f"Saved: {result}")
+                messagebox.showinfo(
+                    "PDF created and emailed",
+                    f"Saved: {result}\n\nEmailed to andystradingstuff@gmail.com.",
+                    parent=self,
+                )
         except Exception as exc:
             messagebox.showerror("Could not create PDF", str(exc))
             self.status_var.set("PDF export failed.")

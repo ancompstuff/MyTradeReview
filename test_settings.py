@@ -110,9 +110,12 @@ class SettingsTests(unittest.TestCase):
                     pdf_path = str(pdf_dir / "review.pdf")
                     with (patch.object(app.filedialog, "asksaveasfilename", return_value=pdf_path) as dialog,
                           patch("pdf_export.generate_daily_trade_pdf", return_value=(pdf_path, [])) as generate_pdf,
-                          patch.object(app.messagebox, "showinfo")):
+                          patch("pdf_email.send_pdf_email") as send_email,
+                          patch.object(app.messagebox, "showinfo"),
+                          patch.object(app.messagebox, "showwarning") as warning):
                         window.export_day_pdf()
                         self.assertFalse(generate_pdf.call_args.kwargs["include_review_data"])
+                        send_email.assert_called_once_with(pdf_path, "Daily Review")
 
                         def load_picker():
                             for top in window.winfo_children():
@@ -133,6 +136,13 @@ class SettingsTests(unittest.TestCase):
                         self.assertTrue(generate_pdf.call_args.kwargs["include_review_data"])
                         self.assertEqual(dialog.call_args.kwargs["initialfile"],
                                          "2026-11-24 - Simulator Reviewed Charts.pdf")
+                        self.assertEqual(send_email.call_args.args,
+                                         (pdf_path, "Reviewed Charts"))
+
+                        send_email.side_effect = RuntimeError("SMTP is not configured")
+                        window.export_day_pdf()
+                        self.assertEqual(warning.call_args.args[0], "PDF saved; email not sent")
+                        self.assertIn(pdf_path, warning.call_args.args[1])
                 finally:
                     window.destroy()
 

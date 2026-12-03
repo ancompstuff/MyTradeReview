@@ -380,6 +380,7 @@ class TradeSourceTests(unittest.TestCase):
                   patch("file_picker._load_last", return_value={}),
                   patch("file_picker._save_last"),
                   patch("pdf_export.generate_daily_trade_pdf", return_value=("out.pdf", [])) as pdf,
+                  patch("pdf_email.send_pdf_email"),
                   patch.object(app.messagebox, "showinfo")):
                 window.export_day_pdf()
                 self.assertEqual(pdf.call_args.args[0].Source.tolist(), [source])
