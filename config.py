@@ -70,6 +70,7 @@ MISTAKE_TAGS = [
     "",
     "Seems OK. good result",
     "Seems OK, bad result",
+    "Bad positioning",
     "WTF?",
     "Entry too early",
     "Entry too late",
