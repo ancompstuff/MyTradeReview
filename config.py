@@ -71,6 +71,7 @@ MISTAKE_TAGS = [
     "Seems OK. good result",
     "Seems OK, bad result",
     "Bad positioning",
+    "Going against trend",
     "WTF?",
     "Entry too early",
     "Entry too late",
@@ -79,6 +80,7 @@ MISTAKE_TAGS = [
     "Took profit too early",
     "Gave back profit",
     "Re-entry",
+    "Seems desperate",
     "Other",
 ]
 
