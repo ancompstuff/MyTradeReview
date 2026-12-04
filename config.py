@@ -80,6 +80,7 @@ MISTAKE_TAGS = [
     "Took profit too early",
     "Gave back profit",
     "Re-entry",
+    "Chasing",
     "Seems desperate",
     "Other",
 ]
