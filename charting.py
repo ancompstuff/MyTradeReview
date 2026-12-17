@@ -1100,9 +1100,9 @@ def _flow_state(bars: pd.DataFrame, bar_sec: float) -> pd.Series:
     buy, sell = z_delta >= thr, z_delta <= -thr
     state = pd.Series(0, index=bars.index)
     state[buy & (z_move >= thr)] = 1
-    state[buy & (z_move < thr)] = 2
+    state[buy & (z_move <= 0)] = 2
     state[sell & (z_move <= -thr)] = -1
-    state[sell & (z_move > -thr)] = -2
+    state[sell & (z_move >= 0)] = -2
     return state
 
 
