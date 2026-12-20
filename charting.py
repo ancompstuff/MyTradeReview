@@ -161,16 +161,94 @@ def _plot_bollinger_bands(ax, x, bars: pd.DataFrame) -> None:
     return upper_line
 
 
-def _day_trade_label(ax, number, pl, entry_x, entry_price, color):
-    ax.annotate(
-        f"#{number}  {pl:+.0f}", xy=(entry_x, entry_price),
-        xytext=(entry_x, 0.73 + ((number - 1) % 3) * 0.08),
-        textcoords=blended_transform_factory(ax.transData, ax.transAxes),
-        ha="center", va="bottom", fontsize=7.5, color=color, fontweight="bold",
-        bbox=dict(boxstyle="round,pad=0.12", fc="white", ec=color, alpha=0.95),
-        arrowprops=dict(arrowstyle="-", lw=0.6, color=color),
-        zorder=7,
+def _add_solange_bands(df: pd.DataFrame, period: int = 200, mult_int: float = 14.0, mult_ext: float = 19.0) -> pd.DataFrame:
+    close = df["Close"].astype(float)
+    high = df["High"].astype(float)
+    low = df["Low"].astype(float)
+    prev_close = close.shift(1).fillna(close.iloc[0]) if len(df) else close
+    tr = pd.concat([high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
+    base = close.rolling(period, min_periods=1).mean()
+    atr = tr.rolling(period, min_periods=1).mean()
+    return df.assign(
+        SolUpperInt=base + mult_int * atr,
+        SolUpperExt=base + mult_ext * atr,
+        SolLowerInt=base - mult_int * atr,
+        SolLowerExt=base - mult_ext * atr,
     )
+
+
+def _plot_solange_bands(ax, x, bars: pd.DataFrame) -> None:
+    if "SolUpperExt" not in bars:
+        bars = _add_solange_bands(bars)
+    u_int = bars["SolUpperInt"].to_numpy()
+    u_ext = bars["SolUpperExt"].to_numpy()
+    l_int = bars["SolLowerInt"].to_numpy()
+    l_ext = bars["SolLowerExt"].to_numpy()
+    u_valid = np.isfinite(u_int) & np.isfinite(u_ext)
+    l_valid = np.isfinite(l_int) & np.isfinite(l_ext)
+    ax.fill_between(x, u_int, u_ext, where=u_valid, color="#ffb09c", alpha=0.22, zorder=1)
+    ax.plot(x, u_ext, color="#ffb09c", linewidth=0.8, label="Upper Solange (14/19)", zorder=2)
+    ax.plot(x, u_int, color="#ffb09c", linewidth=0.8, label="_nolegend_", zorder=2)
+    ax.fill_between(x, l_ext, l_int, where=l_valid, color="#008080", alpha=0.20, zorder=1)
+    ax.plot(x, l_int, color="#008080", linewidth=0.8, label="Lower Solange (14/19)", zorder=2)
+    ax.plot(x, l_ext, color="#008080", linewidth=0.8, label="_nolegend_", zorder=2)
+
+
+def _place_day_trade_labels(ax, items, n_bars: int):
+    """Place day-overview trade labels using collision-aware vertical/horizontal staggering."""
+    if not items:
+        return
+    rows_y = [0.70, 0.755, 0.81, 0.865, 0.92]
+    fontsize = 6.8 if len(items) > 20 else 7.5
+    char_w = max(n_bars, 1) * (0.0085 if fontsize < 7.0 else 0.0095)
+    min_x = 0.0
+    max_x = float(max(n_bars - 1, 1))
+    row_spans: list[list[tuple[float, float]]] = [[] for _ in rows_y]
+
+    def _fits(row_idx: int, cx: float, half_w: float) -> bool:
+        lo, hi = cx - half_w, cx + half_w
+        return all(hi <= s or lo >= e for s, e in row_spans[row_idx])
+
+    for number, pl, entry_x, entry_price, color in items:
+        text = f"#{number}  {pl:+.0f}"
+        half_w = max(len(text) * char_w * 0.52, max(n_bars, 1) * 0.028)
+        lo_bound = min(min_x + half_w, max_x)
+        hi_bound = max(max_x - half_w, lo_bound)
+        base_x = min(max(entry_x, lo_bound), hi_bound)
+        preferred = (number - 1) % len(rows_y)
+        row_order = [preferred] + [r for r in range(len(rows_y)) if r != preferred]
+
+        chosen_x, chosen_r = None, None
+        step = max(half_w * 0.35, 0.5)
+        max_steps = int(max(n_bars, 10) / step) + 2
+        for k in range(max_steps):
+            offsets = [0.0] if k == 0 else [k * step, -k * step]
+            for dx in offsets:
+                cx = base_x + dx
+                if cx < lo_bound or cx > hi_bound:
+                    continue
+                for r in row_order:
+                    if _fits(r, cx, half_w):
+                        chosen_x, chosen_r = cx, r
+                        break
+                if chosen_x is not None:
+                    break
+            if chosen_x is not None:
+                break
+
+        if chosen_x is None:
+            chosen_x, chosen_r = base_x, preferred
+
+        row_spans[chosen_r].append((chosen_x - half_w, chosen_x + half_w))
+        ax.annotate(
+            text, xy=(entry_x, entry_price),
+            xytext=(chosen_x, rows_y[chosen_r]),
+            textcoords=blended_transform_factory(ax.transData, ax.transAxes),
+            ha="center", va="bottom", fontsize=fontsize, color=color, fontweight="bold",
+            bbox=dict(boxstyle="round,pad=0.12", fc="white", ec=color, alpha=0.95),
+            arrowprops=dict(arrowstyle="-", lw=0.6, color=color),
+            zorder=7,
+        )
 
 
 def get_trade_window(market: pd.DataFrame, trade: pd.Series):
@@ -352,6 +430,7 @@ def _create_group_trade_figure(market: pd.DataFrame, selected_trade: pd.Series, 
                                facecolor=face, edgecolor="black", linewidth=0.8, zorder=3))
 
     _plot_bollinger_bands(ax, x, window)
+    _plot_solange_bands(ax, x, window)
     ax.plot(x, window["MA9"], linewidth=1.3, label="MA 9", color="#d97706")
     ax.plot(x, window["MA20"], linewidth=1.3, label="MA 20", color="#2563eb")
     ax.plot(x, window["MA80"], linewidth=1.25, label="MA 80", color="#111827")
@@ -511,6 +590,7 @@ def create_trade_figure(market: pd.DataFrame, trade: pd.Series):
                                facecolor=face, edgecolor="black", linewidth=0.8, zorder=3))
 
     _plot_bollinger_bands(ax, x, window)
+    _plot_solange_bands(ax, x, window)
     ax.plot(x, window["MA9"], linewidth=1.3, label="MA 9", color="#d97706")
     ax.plot(x, window["MA20"], linewidth=1.3, label="MA 20", color="#2563eb")
     ax.plot(x, window["MA80"], linewidth=1.25, label="MA 80", color="#111827")
@@ -743,19 +823,33 @@ def open_market_chart(parent, market: pd.DataFrame | None, instrument: str):
     toolbar.update()
 
 
-def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_date):
-    """Build the full-day overview chart without creating a Tkinter window."""
+def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_date,
+                      *, end_dt=None, show_trades: bool = True):
+    """Build the day overview chart without creating a Tkinter window."""
     day = _prepare_day(market, session_date)
+    if end_dt is not None:
+        cutoff = pd.Timestamp(end_dt)
+        trimmed = day[day["DateTime"] <= cutoff].reset_index(drop=True)
+        if not trimmed.empty:
+            day = trimmed
     trades_day = trades_day.sort_values("EntryDT").reset_index(drop=True)
     root = trades_day.iloc[0]["Root"]
 
     fig = Figure(figsize=(11.69, 8.27), dpi=FIG_DPI)
-    gs = fig.add_gridspec(6, 1, height_ratios=[9.0, 1.0, 1.0, 1.0, 0.5, 0.9], hspace=0.04)
-    ax = fig.add_subplot(gs[0])
-    axr = fig.add_subplot(gs[1], sharex=ax)
-    axv = fig.add_subplot(gs[2], sharex=ax)
-    axp = fig.add_subplot(gs[3], sharex=ax)
-    axi = fig.add_subplot(gs[5])
+    if show_trades:
+        gs = fig.add_gridspec(6, 1, height_ratios=[9.0, 1.0, 1.0, 1.0, 0.5, 0.9], hspace=0.04)
+        ax = fig.add_subplot(gs[0])
+        axr = fig.add_subplot(gs[1], sharex=ax)
+        axv = fig.add_subplot(gs[2], sharex=ax)
+        axp = fig.add_subplot(gs[3], sharex=ax)
+        axi = fig.add_subplot(gs[5])
+    else:
+        gs = fig.add_gridspec(5, 1, height_ratios=[9.0, 1.0, 1.0, 0.5, 0.9], hspace=0.04)
+        ax = fig.add_subplot(gs[0])
+        axr = fig.add_subplot(gs[1], sharex=ax)
+        axv = fig.add_subplot(gs[2], sharex=ax)
+        axp = None
+        axi = fig.add_subplot(gs[4])
     axi.axis("off")
 
     n = len(day)
@@ -771,6 +865,7 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
                                edgecolor="black", linewidth=0.6, zorder=3))
 
     _plot_bollinger_bands(ax, x, day)
+    _plot_solange_bands(ax, x, day)
     ax.plot(x, day["MA9"], linewidth=1.1, label="MA 9", color="#d97706")
     ax.plot(x, day["MA20"], linewidth=1.1, label="MA 20", color="#2563eb")
     ax.plot(x, day["MA80"], linewidth=1.1, label="MA 80", color="#111827")
@@ -787,27 +882,45 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
     cum = 0.0
     cum_x = [0.0]
     cum_y = [0.0]
-    for k, trade in trades_day.iterrows():
-        ex = _fractional_x(day, trade["EntryDT"])
-        xx = _fractional_x(day, trade["ExitDT"])
-        pl = float(trade["PL"] if pd.notna(trade["PL"]) else 0.0)
-        color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
-        long_trade = trade["Side"] == "LONG"
-        ax.axvspan(ex, max(xx, ex + 0.3), color=color, alpha=0.07, zorder=0)
-        ax.plot([ex, xx], [trade["EntryPrice"], trade["ExitPrice"]], color=color, linewidth=1.8, zorder=5)
-        ax.scatter([ex], [trade["EntryPrice"]], s=70, marker="^" if long_trade else "v",
-                   color=color, edgecolor="black", linewidth=0.5, zorder=6)
-        ax.scatter([xx], [trade["ExitPrice"]], s=55, marker="X",
-                   color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
-        _day_trade_label(ax, k + 1, pl, ex, trade["EntryPrice"], color)
-        cum += pl
-        cum_x.append(xx)
-        cum_y.append(cum)
+    plot_trades = trades_day
+    if show_trades:
+        if "PositionId" in trades_day.columns:
+            rows = []
+            for _, grp in trades_day.groupby("PositionId", sort=False):
+                grp = grp.sort_values("ExitDT")
+                rows.append({
+                    "EntryDT": grp["EntryDT"].iloc[0],
+                    "ExitDT": grp["ExitDT"].iloc[-1],
+                    "EntryPrice": grp["EntryPrice"].iloc[0],
+                    "ExitPrice": grp["ExitPrice"].iloc[-1],
+                    "Side": grp["Side"].iloc[0],
+                    "PL": float(grp["PL"].fillna(0.0).sum()),
+                })
+            plot_trades = pd.DataFrame(rows)
+        label_items = []
+        for k, trade in plot_trades.iterrows():
+            ex = _fractional_x(day, trade["EntryDT"])
+            xx = _fractional_x(day, trade["ExitDT"])
+            pl = float(trade["PL"] if pd.notna(trade["PL"]) else 0.0)
+            color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
+            long_trade = trade["Side"] == "LONG"
+            ax.axvspan(ex, max(xx, ex + 0.3), color=color, alpha=0.07, zorder=0)
+            ax.plot([ex, xx], [trade["EntryPrice"], trade["ExitPrice"]], color=color, linewidth=1.8, zorder=5)
+            ax.scatter([ex], [trade["EntryPrice"]], s=70, marker="^" if long_trade else "v",
+                       color=color, edgecolor="black", linewidth=0.5, zorder=6)
+            ax.scatter([xx], [trade["ExitPrice"]], s=55, marker="X",
+                       color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
+            label_items.append((k + 1, pl, ex, trade["EntryPrice"], color))
+            cum += pl
+            cum_x.append(xx)
+            cum_y.append(cum)
+        _place_day_trade_labels(ax, label_items, n)
 
     low = float(day["Low"].min())
     high = float(day["High"].max())
     pad = max(high - low, 1.0) * 0.05
-    ax.set_ylim(low - pad, high + max(high - low, 1.0) * 0.65)
+    top_pad = max(high - low, 1.0) * 0.65 if show_trades else pad
+    ax.set_ylim(low - pad, high + top_pad)
     ax.set_ylabel("Price")
     ax.legend(loc="upper left", fontsize=8, ncol=4, framealpha=0.9)
 
@@ -819,39 +932,50 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
     axv.bar(x, day["Quantity"].fillna(0), width=0.66, color="#6b7280", align="center")
     axv.set_ylabel("Qty")
 
-    cum_x.append(float(n - 1))
-    cum_y.append(cum)
-    axp.step(cum_x, cum_y, where="post", color="#2563eb", linewidth=1.5)
-    axp.axhline(0, color="#374151", linewidth=0.8)
-    axp.fill_between(cum_x, cum_y, 0, step="post", alpha=0.12,
-                     color="#15803d" if cum >= 0 else "#b91c1c")
-    axp.set_ylabel("Cum P/L R$", fontsize=8)
+    if show_trades and axp is not None:
+        cum_x.append(float(n - 1))
+        cum_y.append(cum)
+        axp.step(cum_x, cum_y, where="post", color="#2563eb", linewidth=1.5)
+        axp.axhline(0, color="#374151", linewidth=0.8)
+        axp.fill_between(cum_x, cum_y, 0, step="post", alpha=0.12,
+                         color="#15803d" if cum >= 0 else "#b91c1c")
+        axp.set_ylabel("Cum P/L R$", fontsize=8)
 
     step = max(1, math.ceil(n / 14))
     ticks = list(range(0, n, step))
     if n - 1 not in ticks:
         ticks.append(n - 1)
     labels = [day.iloc[i]["DateTime"].strftime("%H:%M") for i in ticks]
-    axp.set_xticks(ticks)
-    axp.set_xticklabels(labels, fontsize=8)
-    for a in (axr, ax, axv):
+    bottom_ax = axp if (show_trades and axp is not None) else axv
+    bottom_ax.set_xticks(ticks)
+    bottom_ax.set_xticklabels(labels, fontsize=8)
+    hide_axes = (axr, ax, axv) if (show_trades and axp is not None) else (axr, ax)
+    for a in hide_axes:
         a.tick_params(labelbottom=False)
-    for a in (axr, ax, axv, axp):
+    all_axes = (axr, ax, axv, axp) if (show_trades and axp is not None) else (axr, ax, axv)
+    for a in all_axes:
         a.set_axisbelow(True)
         a.grid(True, axis="y", alpha=0.18)
         a.grid(True, axis="x", alpha=0.11)
         a.margins(x=0.01)
 
-    net = float(trades_day["PL"].sum())
-    wins = int((trades_day["PL"] > 0).sum())
-    losses = int((trades_day["PL"] < 0).sum())
-    fig.suptitle(f"{session_date:%A %d/%m/%Y}   {len(trades_day)} trades   Net R$ {net:.2f}   ({wins}W / {losses}L)",
-                 x=0.07, ha="left", fontsize=12, fontweight="bold", y=0.985)
-    axi.text(0.01, 0.55,
-             f"Best trade: R$ {float(trades_day['PL'].max()):.2f}     "
-             f"Worst trade: R$ {float(trades_day['PL'].min()):.2f}     "
-             f"Day high: {_price_fmt(root, high)}     Day low: {_price_fmt(root, low)}",
-             va="center", ha="left", fontsize=9.2, transform=axi.transAxes)
+    if show_trades:
+        net = float(plot_trades["PL"].sum())
+        wins = int((plot_trades["PL"] > 0).sum())
+        losses = int((plot_trades["PL"] < 0).sum())
+        fig.suptitle(f"{session_date:%A %d/%m/%Y}   {len(plot_trades)} trades   Net R$ {net:.2f}   ({wins}W / {losses}L)",
+                     x=0.07, ha="left", fontsize=12, fontweight="bold", y=0.985)
+        axi.text(0.01, 0.55,
+                 f"Best trade: R$ {float(plot_trades['PL'].max()):.2f}     "
+                 f"Worst trade: R$ {float(plot_trades['PL'].min()):.2f}     "
+                 f"Day high: {_price_fmt(root, high)}     Day low: {_price_fmt(root, low)}",
+                 va="center", ha="left", fontsize=9.2, transform=axi.transAxes)
+    else:
+        fig.suptitle(f"{session_date:%A %d/%m/%Y}   {root}   Open to Close",
+                     x=0.07, ha="left", fontsize=12, fontweight="bold", y=0.985)
+        axi.text(0.01, 0.55,
+                 f"Day high: {_price_fmt(root, high)}     Day low: {_price_fmt(root, low)}",
+                 va="center", ha="left", fontsize=9.2, transform=axi.transAxes)
     fig.subplots_adjust(left=0.07, right=0.985, top=0.955, bottom=0.05, hspace=0.10)
     return fig
 
@@ -932,6 +1056,7 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
                                facecolor=face, edgecolor="black", linewidth=0.6, zorder=3))
 
     _plot_bollinger_bands(ax, x, day)
+    _plot_solange_bands(ax, x, day)
     ax.plot(x, day["MA9"], linewidth=1.1, label="MA 9", color="#d97706")
     ax.plot(x, day["MA20"], linewidth=1.1, label="MA 20", color="#2563eb")
     ax.plot(x, day["MA80"], linewidth=1.1, label="MA 80", color="#111827")
@@ -949,6 +1074,7 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
     cum = 0.0
     cum_x = [0.0]
     cum_y = [0.0]
+    label_items = []
     for k, t in trades_day.iterrows():
         ex = _fractional_x(day, t["EntryDT"])
         xx = _fractional_x(day, t["ExitDT"])
@@ -963,11 +1089,12 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
                    color=color, edgecolor="black", linewidth=0.5, zorder=6)
         ax.scatter([xx], [t["ExitPrice"]], s=55, marker="X",
                    color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
-        _day_trade_label(ax, k + 1, pl, ex, t["EntryPrice"], color)
+        label_items.append((k + 1, pl, ex, t["EntryPrice"], color))
 
         cum += pl
         cum_x.append(xx)
         cum_y.append(cum)
+    _place_day_trade_labels(ax, label_items, n)
 
     low = float(day["Low"].min())
     high = float(day["High"].max())
@@ -1106,6 +1233,24 @@ def _flow_state(bars: pd.DataFrame, bar_sec: float) -> pd.Series:
     return state
 
 
+def _plot_aggr_vol(axv, x, buy_vol, sell_vol) -> None:
+    """Plot buy/sell aggressive volume on a square-root scale with spike highlighting."""
+    buy = np.maximum(np.asarray(buy_vol, dtype=float), 0.0)
+    sell = np.maximum(np.asarray(sell_vol, dtype=float), 0.0)
+    combined = np.concatenate([buy[buy > 0], sell[sell > 0]])
+    thr = max(float(np.nanpercentile(combined, 95)), 1000.0) if combined.size else 1000.0
+
+    buy_colors = np.where(buy >= thr, "#22c55e", "#15803d")
+    sell_colors = np.where(sell >= thr, "#f97316", "#b91c1c")
+    axv.bar(x, np.sqrt(buy), width=0.85, color=buy_colors)
+    axv.bar(x, -np.sqrt(sell), width=0.85, color=sell_colors)
+    axv.axhline(0, color="#374151", linewidth=0.6)
+    axv.set_ylabel("Aggr vol", fontsize=8)
+    axv.yaxis.set_major_formatter(
+        lambda val, _pos: f"{'-' if val < 0 else ''}{int(round(val * val))}"
+    )
+
+
 def _plot_flow_state(ax, x, state) -> None:
     state = np.asarray(state)
     ax.axhline(0, color="#374151", linewidth=0.6)
@@ -1124,30 +1269,61 @@ def _plot_flow_state(ax, x, state) -> None:
     ], loc="upper left", ncol=4, fontsize=6, framealpha=0.8, handlelength=1)
 
 
-def _scalp_oscillators(bars: pd.DataFrame) -> pd.DataFrame:
+def _calc_rsi(close: pd.Series, period: int) -> pd.Series:
+    delta = close.diff()
+    mp = min(period, 2)
+    gains = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False, min_periods=mp).mean()
+    losses = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False, min_periods=mp).mean()
+    rsi = 100 * gains.div(gains + losses)
+    return rsi.mask((gains == 0) & (losses == 0), 50)
+
+
+def _scalp_oscillators(bars: pd.DataFrame, bar_sec: float = 15.0) -> pd.DataFrame:
     # Ignore leading empty bars whose prices were backfilled from a later tick.
     valid = bars["Ticks"].gt(0).cummax()
     close = bars["Close"].where(valid)
-    delta = close.diff()
-    gains = delta.clip(lower=0).ewm(alpha=1 / RSI_PERIOD, adjust=False, min_periods=RSI_PERIOD).mean()
-    losses = (-delta.clip(upper=0)).ewm(alpha=1 / RSI_PERIOD, adjust=False, min_periods=RSI_PERIOD).mean()
-    rsi = 100 * gains.div(gains + losses)
-    rsi = rsi.mask((gains == 0) & (losses == 0), 50)
     high = bars["High"].where(valid).rolling(RSI_PERIOD, min_periods=RSI_PERIOD).max()
     low = bars["Low"].where(valid).rolling(RSI_PERIOD, min_periods=RSI_PERIOD).min()
-    williams = 100 * (close - low).div((high - low).replace(0, np.nan))
-    return bars.assign(RSI14=rsi, Williams14=williams)
+    williams_raw = -100 * (high - close).div((high - low).replace(0, np.nan))
+    williams = williams_raw.ewm(span=3, adjust=False, min_periods=1).mean()
+
+    dt_idx = pd.DatetimeIndex(bars["DateTime"])
+    close_dt = pd.Series(close.values, index=dt_idx).dropna()
+    rsi_cols = {}
+    for label, rule in (("RSI_1m", "1min"), ("RSI_5m", "5min"), ("RSI_15m", "15min")):
+        if close_dt.empty:
+            rsi_cols[label] = pd.Series(np.nan, index=bars.index)
+        else:
+            tf_close = close_dt.resample(rule).last().dropna()
+            tf_rsi = _calc_rsi(tf_close, RSI_PERIOD)
+            rsi_cols[label] = tf_rsi.reindex(dt_idx, method="ffill").to_numpy()
+
+    return bars.assign(
+        RSI_1m=rsi_cols["RSI_1m"],
+        RSI_5m=rsi_cols["RSI_5m"],
+        RSI_15m=rsi_cols["RSI_15m"],
+        WilliamsR=williams,
+    )
 
 
-def _plot_scalp_oscillators(ax, x, bars):
-    ax.plot(x, bars["RSI14"], color="#7c3aed", linewidth=1.0, label="RSI 14")
-    ax.plot(x, bars["Williams14"], color="#d97706", linewidth=1.0, label="Williams %R + 100")
-    for level in (20, 80):
-        ax.axhline(level, color="#6b7280", linewidth=0.7, linestyle="--")
-    ax.set_ylim(0, 100)
-    ax.set_yticks([20, 80])
-    ax.set_ylabel("RSI / %R", fontsize=8)
-    ax.legend(loc="upper left", fontsize=7, ncol=2, framealpha=0.8)
+def _plot_scalp_oscillators(ax_rsi, ax_wr, x, bars):
+    ax_rsi.plot(x, bars["RSI_1m"], color="#a855f7", linewidth=0.9, label="RSI 1m")
+    ax_rsi.plot(x, bars["RSI_5m"], color="#2563eb", linewidth=1.1, label="RSI 5m")
+    ax_rsi.plot(x, bars["RSI_15m"], color="#111827", linewidth=1.2, label="RSI 15m")
+    for level in (30, 70):
+        ax_rsi.axhline(level, color="#6b7280", linewidth=0.7, linestyle="--")
+    ax_rsi.set_ylim(0, 100)
+    ax_rsi.set_yticks([30, 70])
+    ax_rsi.set_ylabel("RSI", fontsize=8)
+    ax_rsi.legend(loc="upper left", fontsize=7, ncol=3, framealpha=0.8)
+
+    ax_wr.plot(x, bars["WilliamsR"], color="#d97706", linewidth=1.0, label="Williams %R (3 EMA)")
+    for level in (-80, -20):
+        ax_wr.axhline(level, color="#6b7280", linewidth=0.7, linestyle="--")
+    ax_wr.set_ylim(-100, 0)
+    ax_wr.set_yticks([-80, -20])
+    ax_wr.set_ylabel("%R", fontsize=8)
+    ax_wr.legend(loc="upper left", fontsize=7, framealpha=0.8)
 
 
 class _ScalpTimeLocator(Locator):
@@ -1267,7 +1443,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
 
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
     bars = _add_bollinger_bands(
-        _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
+        _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)), bar_sec)
     )
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
@@ -1293,20 +1469,17 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
 
     fig = Figure(figsize=FIGSIZE, dpi=config.FIG_DPI)
     if include_trade_labels:
-        gs = fig.add_gridspec(7, 1, height_ratios=[0.8, 9.0, 1.5, 1.0, 1.0, 1.0, 1.0], hspace=0.04)
+        gs = fig.add_gridspec(4, 1, height_ratios=[0.8, 9.0, 1.0, 1.0], hspace=0.04)
         ax_labels = fig.add_subplot(gs[0])
         offset = 1
     else:
-        gs = fig.add_gridspec(7, 1, height_ratios=[9.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.6], hspace=0.04)
+        gs = fig.add_gridspec(4, 1, height_ratios=[9.0, 1.0, 1.0, 0.6], hspace=0.04)
         offset = 0
     ax = fig.add_subplot(gs[offset])
-    axr = fig.add_subplot(gs[offset + 1], sharex=ax)
-    axv = fig.add_subplot(gs[offset + 2], sharex=ax)
-    axd = fig.add_subplot(gs[offset + 3], sharex=ax)
-    axc = fig.add_subplot(gs[offset + 4], sharex=ax)
-    axe = fig.add_subplot(gs[offset + 5], sharex=ax)
+    axv = fig.add_subplot(gs[offset + 1], sharex=ax)
+    axc = fig.add_subplot(gs[offset + 2], sharex=ax)
     if not include_trade_labels:
-        axi = fig.add_subplot(gs[6])
+        axi = fig.add_subplot(gs[3])
         axi.axis("off")
 
     n = len(v)
@@ -1326,8 +1499,8 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
                                edgecolor="black", linewidth=0.5, zorder=3))
 
     bb_line = _plot_bollinger_bands(ax, x, v)
+    _plot_solange_bands(ax, x, v)
     vwap_line, = ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
-    _plot_scalp_oscillators(axr, x, v)
 
     if config.SHOW_ABSORPTION_BANDS:
         for s, e in _runs(v["BullS"].values):
@@ -1370,7 +1543,7 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
             + f"\n{_entry_volatility_text(bars, entry_dt, bar_sec)}"
         )
         _add_scalp_trade_labels(
-            fig, gs, (ax_labels, ax, axr, axv, axd, axc, axe), exits, root, xpos,
+            fig, gs, (ax_labels, ax, axv, axc), exits, root, xpos,
             entry_text, entry_dt, entry_px, entry_color,
         )
 
@@ -1387,19 +1560,12 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
     axq.bar(x, v["Qty"], width=0.85, color="#6b7280", alpha=0.45, zorder=0)
     axq.set_ylim(0, max(float(v["Qty"].max()), 1.0) / 0.18)
     axq.axis("off")
-    axv.bar(x, v["BuyVol"], width=0.85, color="#15803d")
-    axv.bar(x, -v["SellVol"], width=0.85, color="#b91c1c")
-    axv.axhline(0, color="#374151", linewidth=0.6)
-    axv.set_ylabel("Aggr vol", fontsize=8)
-    axd.bar(x, v["Delta"], width=0.85, color=np.where(v["Delta"] >= 0, "#15803d", "#b91c1c"))
-    axd.axhline(0, color="#374151", linewidth=0.6)
-    axd.set_ylabel("Delta", fontsize=8)
+    _plot_aggr_vol(axv, x, v["BuyVol"], v["SellVol"])
     axc.plot(x, v["CumDelta"], color="#2563eb", linewidth=1.0)
     axc.axhline(0, color="#374151", linewidth=0.6)
     axc.set_ylabel("Cum delta", fontsize=8)
-    _plot_flow_state(axe, x, v["FlowState"])
 
-    for a in (ax, axr, axv, axd, axc, axe):
+    for a in (ax, axv, axc):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
         for xx in exit_xs:
             a.axvline(xx, color="#111827", linewidth=0.7, linestyle=":")
@@ -1408,13 +1574,13 @@ def create_scalp_figure(trade: pd.Series, bars: pd.DataFrame, view_start, view_e
         a.grid(True, axis="x", alpha=0.11)
         a.margins(x=0.005)
         a.tick_params(axis="y", labelsize=8)
-    for a in (ax, axr, axv, axd, axc):
+    for a in (ax, axv):
         a.tick_params(labelbottom=False)
 
     step = max(1, int(round(15 / bar_sec)))
     ticks = list(range(0, n, step))
-    axe.set_xticks([t + 0.5 for t in ticks])
-    axe.set_xticklabels([v.iloc[t]["DateTime"].strftime("%H:%M:%S") for t in ticks], fontsize=8)
+    axc.set_xticks([t + 0.5 for t in ticks])
+    axc.set_xticklabels([v.iloc[t]["DateTime"].strftime("%H:%M:%S") for t in ticks], fontsize=8)
 
     result_word = "WIN" if total_pl > 0 else "LOSS" if total_pl < 0 else "FLAT"
     hold_sec = (last_exit - entry_dt).total_seconds()
@@ -1541,7 +1707,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
                      review_panel=None):
     bar_sec = float((bars["DateTime"].iloc[1] - bars["DateTime"].iloc[0]).total_seconds())
     bars = _add_bollinger_bands(
-        _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)))
+        _scalp_oscillators(bars.assign(FlowState=_flow_state(bars, bar_sec)), bar_sec)
     )
     v = bars[(bars["DateTime"] >= view_start) & (bars["DateTime"] < view_end)].reset_index(drop=True)
     if v.empty:
@@ -1575,14 +1741,11 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     _add_nav_bar(win, on_previous, on_next, has_previous, has_next, position_text)
 
     fig = Figure(figsize=(14, 9.5), dpi=config.FIG_DPI)
-    gs = fig.add_gridspec(7, 1, height_ratios=[0.8, 9.0, 1.5, 1.0, 1.0, 1.0, 1.0], hspace=0.04)
+    gs = fig.add_gridspec(4, 1, height_ratios=[0.8, 9.0, 1.0, 1.0], hspace=0.04)
     ax_labels = fig.add_subplot(gs[0])
     ax = fig.add_subplot(gs[1])
-    axr = fig.add_subplot(gs[2], sharex=ax)
-    axv = fig.add_subplot(gs[3], sharex=ax)
-    axd = fig.add_subplot(gs[4], sharex=ax)
-    axc = fig.add_subplot(gs[5], sharex=ax)
-    axe = fig.add_subplot(gs[6], sharex=ax)
+    axv = fig.add_subplot(gs[2], sharex=ax)
+    axc = fig.add_subplot(gs[3], sharex=ax)
 
     n = len(v)
     x = np.arange(n) + 0.5
@@ -1601,8 +1764,8 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
                                edgecolor="black", linewidth=0.5, zorder=3))
 
     bb_line = _plot_bollinger_bands(ax, x, v)
+    _plot_solange_bands(ax, x, v)
     vwap_line, = ax.plot(x, v["VWAP"], color="#d4a000", linewidth=1.8, label="Daily VWAP")
-    _plot_scalp_oscillators(axr, x, v)
 
     if config.SHOW_ABSORPTION_BANDS:
         for s, e in _runs(v["BullS"].values):
@@ -1638,7 +1801,7 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         + f"\n{_entry_volatility_text(bars, entry_dt, bar_sec)}"
     )
     _add_scalp_trade_labels(
-        fig, gs, (ax_labels, ax, axr, axv, axd, axc, axe), exits, root, xpos,
+        fig, gs, (ax_labels, ax, axv, axc), exits, root, xpos,
         entry_text, entry_dt, entry_px, entry_color,
     )
 
@@ -1664,21 +1827,12 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
     axq.set_ylim(0, max(float(v["Qty"].max()), 1.0) / 0.18)
     axq.axis("off")
 
-    axv.bar(x, v["BuyVol"], width=0.85, color="#15803d")
-    axv.bar(x, -v["SellVol"], width=0.85, color="#b91c1c")
-    axv.axhline(0, color="#374151", linewidth=0.6)
-    axv.set_ylabel("Aggr vol", fontsize=8)
-
-    axd.bar(x, v["Delta"], width=0.85, color=np.where(v["Delta"] >= 0, "#15803d", "#b91c1c"))
-    axd.axhline(0, color="#374151", linewidth=0.6)
-    axd.set_ylabel("Delta", fontsize=8)
+    _plot_aggr_vol(axv, x, v["BuyVol"], v["SellVol"])
 
     axc.plot(x, v["CumDelta"], color="#2563eb", linewidth=1.4)
     axc.set_ylabel("Cum delta", fontsize=8)
 
-    _plot_flow_state(axe, x, v["FlowState"])
-
-    for a in (ax, axr, axv, axd, axc, axe):
+    for a in (ax, axv, axc):
         a.axvline(ex, color=entry_color, linewidth=1.0, linestyle=":")
         for xx in exit_xs:
             a.axvline(xx, color="#111827", linewidth=0.7, linestyle=":")
@@ -1688,10 +1842,10 @@ def open_scalp_chart(parent, trade: pd.Series, bars: pd.DataFrame, view_start, v
         a.margins(x=0.005)
         a.tick_params(axis="y", labelsize=8)
 
-    for a in (ax, axr, axv, axd, axc):
+    for a in (ax, axv):
         a.tick_params(labelbottom=False)
 
-    _set_scalp_time_labels(axe, v)
+    _set_scalp_time_labels(axc, v)
 
     result_word = "WIN" if total_pl > 0 else "LOSS" if total_pl < 0 else "FLAT"
     hold_sec = (last_exit - entry_dt).total_seconds()

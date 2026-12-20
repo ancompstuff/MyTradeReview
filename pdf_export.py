@@ -219,7 +219,12 @@ def generate_daily_trade_pdf(
         overview_error = None
         if overview_market is not None:
             try:
-                fig = create_day_figure(overview_market, day_trades, session_date)
+                last_trade_dt = pd.Timestamp(max(day_trades["ExitDT"].max(), day_trades["EntryDT"].max()))
+                fig = create_day_figure(
+                    overview_market, day_trades, session_date,
+                    end_dt=last_trade_dt + pd.Timedelta(minutes=30),
+                    show_trades=True,
+                )
                 _format_pdf_times(fig)
                 pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
                 plt.close(fig)
@@ -236,7 +241,19 @@ def generate_daily_trade_pdf(
             pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
             plt.close(fig)
 
-        for key, label in (("DOLLAR", "Dollar"), ("WIN", "WINFUT")):
+        if overview_market is not None:
+            if status_callback:
+                status_callback("Creating open-to-close market page...")
+            try:
+                fig = create_day_figure(overview_market, day_trades, session_date, show_trades=False)
+                _format_pdf_times(fig)
+                pdf.savefig(fig, orientation="landscape", bbox_inches="tight")
+                plt.close(fig)
+                pages_written += 1
+            except Exception as exc:
+                problems.append(f"Could not create open-to-close overview: {exc}")
+
+        for key, label in (("WIN", "WINFUT"), ("DOLLAR", "Dollar")):
             if status_callback:
                 status_callback(f"Creating {label} market page...")
             try:
