@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from data_loader import aggregate_trade_entries
+
 
 def _pf(group: pd.DataFrame):
     gross_win = group.loc[group.PL > 0, "PL"].sum()
@@ -25,6 +27,7 @@ def _summary(group: pd.DataFrame) -> str:
 
 
 def make_stats_report(df: pd.DataFrame) -> str:
+    df = aggregate_trade_entries(df)
     lines = []
     lines.append("TRADE REVIEW SUMMARY")
     lines.append("=" * 92)

@@ -17,6 +17,7 @@ from matplotlib.transforms import blended_transform_factory
 
 import config
 from config import PRE_ENTRY_MINUTES, POST_EXIT_BARS, FIGSIZE, FIG_DPI
+from data_loader import aggregate_trade_entries, trade_entry_groups
 
 RSI_PERIOD = 14
 MA_LONG_PERIOD = 80
@@ -823,6 +824,34 @@ def open_market_chart(parent, market: pd.DataFrame | None, instrument: str):
     toolbar.update()
 
 
+def _plot_day_entries(ax, day, legs):
+    entries = aggregate_trade_entries(legs)
+    labels = []
+    for number, (_, group) in enumerate(trade_entry_groups(legs), start=1):
+        trade = group.iloc[0]
+        pl = float(group["PL"].fillna(0).sum())
+        color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
+        ex = _fractional_x(day, trade["EntryDT"])
+        last_x = _fractional_x(day, group["ExitDT"].max())
+        ax.axvspan(ex, max(last_x, ex + 0.3), color=color, alpha=0.07, zorder=0)
+        for _, leg in group.iterrows():
+            xx = _fractional_x(day, leg["ExitDT"])
+            ax.plot([ex, xx], [trade["EntryPrice"], leg["ExitPrice"]],
+                    color=color, linewidth=1.8, zorder=5)
+            ax.scatter([xx], [leg["ExitPrice"]], s=55, marker="X",
+                       color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
+        ax.scatter([ex], [trade["EntryPrice"]], s=70,
+                   marker="^" if trade["Side"] == "LONG" else "v",
+                   color=color, edgecolor="black", linewidth=0.5, zorder=6)
+        labels.append((number, pl, ex, trade["EntryPrice"], color))
+    _place_day_trade_labels(ax, labels, len(day))
+    cum_x, cum_y = [0.0], [0.0]
+    for _, leg in legs.sort_values("ExitDT", kind="stable").iterrows():
+        cum_x.append(_fractional_x(day, leg["ExitDT"]))
+        cum_y.append(cum_y[-1] + (float(leg["PL"]) if pd.notna(leg["PL"]) else 0.0))
+    return entries, cum_x, cum_y
+
+
 def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_date,
                       *, end_dt=None, show_trades: bool = True):
     """Build the day overview chart without creating a Tkinter window."""
@@ -884,37 +913,8 @@ def create_day_figure(market: pd.DataFrame, trades_day: pd.DataFrame, session_da
     cum_y = [0.0]
     plot_trades = trades_day
     if show_trades:
-        if "PositionId" in trades_day.columns:
-            rows = []
-            for _, grp in trades_day.groupby("PositionId", sort=False):
-                grp = grp.sort_values("ExitDT")
-                rows.append({
-                    "EntryDT": grp["EntryDT"].iloc[0],
-                    "ExitDT": grp["ExitDT"].iloc[-1],
-                    "EntryPrice": grp["EntryPrice"].iloc[0],
-                    "ExitPrice": grp["ExitPrice"].iloc[-1],
-                    "Side": grp["Side"].iloc[0],
-                    "PL": float(grp["PL"].fillna(0.0).sum()),
-                })
-            plot_trades = pd.DataFrame(rows)
-        label_items = []
-        for k, trade in plot_trades.iterrows():
-            ex = _fractional_x(day, trade["EntryDT"])
-            xx = _fractional_x(day, trade["ExitDT"])
-            pl = float(trade["PL"] if pd.notna(trade["PL"]) else 0.0)
-            color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
-            long_trade = trade["Side"] == "LONG"
-            ax.axvspan(ex, max(xx, ex + 0.3), color=color, alpha=0.07, zorder=0)
-            ax.plot([ex, xx], [trade["EntryPrice"], trade["ExitPrice"]], color=color, linewidth=1.8, zorder=5)
-            ax.scatter([ex], [trade["EntryPrice"]], s=70, marker="^" if long_trade else "v",
-                       color=color, edgecolor="black", linewidth=0.5, zorder=6)
-            ax.scatter([xx], [trade["ExitPrice"]], s=55, marker="X",
-                       color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
-            label_items.append((k + 1, pl, ex, trade["EntryPrice"], color))
-            cum += pl
-            cum_x.append(xx)
-            cum_y.append(cum)
-        _place_day_trade_labels(ax, label_items, n)
+        plot_trades, cum_x, cum_y = _plot_day_entries(ax, day, trades_day)
+        cum = cum_y[-1]
 
     low = float(day["Low"].min())
     high = float(day["High"].max())
@@ -995,7 +995,7 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
 
     win = tk.Toplevel(parent)
     net = float(trades_day["PL"].sum())
-    win.title(f"{session_date:%d/%m/%Y}  |  {len(trades_day)} trades  |  Net R$ {net:.2f}")
+    win.title(f"{session_date:%d/%m/%Y}  |  {len(aggregate_trade_entries(trades_day))} trades  |  Net R$ {net:.2f}")
     win.geometry("1400x980")
 
     nav = ttk.Frame(win, padding=(8, 6))
@@ -1071,30 +1071,8 @@ def open_day_chart(parent, market: pd.DataFrame, trades_day: pd.DataFrame, sessi
     if not prev_low.empty:
         ax.axhline(prev_low.iloc[0], linestyle="--", linewidth=1.0, color="#7e22ce")
 
-    cum = 0.0
-    cum_x = [0.0]
-    cum_y = [0.0]
-    label_items = []
-    for k, t in trades_day.iterrows():
-        ex = _fractional_x(day, t["EntryDT"])
-        xx = _fractional_x(day, t["ExitDT"])
-        pl = float(t["PL"]) if pd.notna(t["PL"]) else 0.0
-        color = "#15803d" if pl > 0 else "#b91c1c" if pl < 0 else "#6b7280"
-        long_trade = t["Side"] == "LONG"
-
-        ax.axvspan(ex, max(xx, ex + 0.3), color=color, alpha=0.07, zorder=0)
-        ax.plot([ex, xx], [t["EntryPrice"], t["ExitPrice"]],
-                color=color, linewidth=1.8, zorder=5)
-        ax.scatter([ex], [t["EntryPrice"]], s=70, marker="^" if long_trade else "v",
-                   color=color, edgecolor="black", linewidth=0.5, zorder=6)
-        ax.scatter([xx], [t["ExitPrice"]], s=55, marker="X",
-                   color="#111827", edgecolor="white", linewidth=0.5, zorder=6)
-        label_items.append((k + 1, pl, ex, t["EntryPrice"], color))
-
-        cum += pl
-        cum_x.append(xx)
-        cum_y.append(cum)
-    _place_day_trade_labels(ax, label_items, n)
+    trades_day, cum_x, cum_y = _plot_day_entries(ax, day, trades_day)
+    cum = cum_y[-1]
 
     low = float(day["Low"].min())
     high = float(day["High"].max())

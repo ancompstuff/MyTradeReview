@@ -139,6 +139,30 @@ def format_gap(seconds) -> str:
     return format_duration(seconds)
 
 
+def trade_entry_groups(df: pd.DataFrame):
+    """Group exit legs by entry, keeping unidentifiable rows independent."""
+    sources = df["Source"] if "Source" in df else [""] * len(df)
+    positions = df["PositionId"] if "PositionId" in df else [None] * len(df)
+    keys = [
+        ("row", i) if pd.isna(position) else ("entry", source, position)
+        for i, (source, position) in enumerate(zip(sources, positions))
+    ]
+    codes, _ = pd.factorize(pd.Series(keys, dtype=object), sort=False)
+    return df.groupby(codes, sort=False)
+
+
+def aggregate_trade_entries(df: pd.DataFrame) -> pd.DataFrame:
+    """Combine closed legs into entry-level results without changing the input."""
+    rows = []
+    for _, group in trade_entry_groups(df):
+        row = group.iloc[0].copy()
+        row["PL"] = group["PL"].sum(min_count=1)
+        row["ExitDT"] = group["ExitDT"].max()
+        row["DurationSec"] = max((row["ExitDT"] - row["EntryDT"]).total_seconds(), 0.0)
+        rows.append(row)
+    return pd.DataFrame(rows).reset_index(drop=True) if rows else df.copy()
+
+
 def _finalize_trades_df(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
@@ -181,13 +205,24 @@ def _finalize_trades_df(df: pd.DataFrame) -> pd.DataFrame:
     df["PositionId"] = df["_pos_key"]
     df = df.drop(columns=["_pos_key"])
 
+    return _add_daily_fields(df)
+
+
+def _add_daily_fields(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.drop(columns=["TradeNoDay", "TradesDay", "DayPLBefore", "DayPLAfter",
+                          "GapPrevSec", "GapPrev"], errors="ignore").copy()
     days = df.groupby(["Source", "Date"])
-    df["TradeNoDay"] = days.cumcount() + 1
-    df["TradesDay"] = days["trade_id"].transform("count")
     df["DayPLBefore"] = days["PL"].cumsum() - df["PL"]
     df["DayPLAfter"] = days["PL"].cumsum()
-    prev_exit = days["ExitDT"].shift(1)
-    df["GapPrevSec"] = (df["EntryDT"] - prev_exit).dt.total_seconds()
+    keys = ["Source", "Date", "PositionId"]
+    df["_LastExit"] = df.groupby(keys, sort=False)["ExitDT"].transform("max")
+    entries = df.drop_duplicates(keys)[keys + ["EntryDT", "_LastExit"]].copy()
+    entry_days = entries.groupby(["Source", "Date"], sort=False)
+    entries["TradeNoDay"] = entry_days.cumcount() + 1
+    entries["TradesDay"] = entry_days["PositionId"].transform("count")
+    entries["GapPrevSec"] = (entries["EntryDT"] - entry_days["_LastExit"].shift(1)).dt.total_seconds()
+    df = df.merge(entries[keys + ["TradeNoDay", "TradesDay", "GapPrevSec"]], on=keys, how="left", sort=False)
+    df = df.drop(columns="_LastExit")
     df["GapPrev"] = df["GapPrevSec"].map(format_gap)
 
     return df
@@ -492,4 +527,4 @@ def load_all(
                     f"Data file appears to be for {asset}, but no matching trades were found in {trades_file.name}."
                 )
 
-    return trades, {selected_root: market_df}
+    return _add_daily_fields(trades), {selected_root: market_df}

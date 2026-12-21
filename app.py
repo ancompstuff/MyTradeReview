@@ -24,7 +24,7 @@ from pathlib import Path
 import pandas as pd
 
 import config
-from data_loader import load_all, load_15min_markets, add_market_indicators
+from data_loader import load_all, load_15min_markets, add_market_indicators, aggregate_trade_entries
 from charting import open_trade_chart, open_day_chart, open_scalp_chart, open_market_chart
 from reviews import load_reviews, save_review, merge_reviews, review_id
 from stats import make_stats_report
@@ -240,7 +240,7 @@ class TradeReviewApp(tk.Tk):
             self.on_trade_source_change()
 
             root = next(iter(markets.keys()))
-            n_positions = self.trades["PositionId"].nunique() if "PositionId" in self.trades.columns else len(self.trades)
+            n_positions = len(aggregate_trade_entries(self.trades))
             self.status_var.set(
                 f"Loaded {len(self.trades)} legs ({n_positions} entries) across {len(sources)} trade source(s) | "
                 f"{market_choice} bars: {len(markets[root]):,} | "
@@ -271,7 +271,7 @@ class TradeReviewApp(tk.Tk):
         self.update_summary()
 
     def update_summary(self):
-        df = self._source_trades()
+        df = aggregate_trade_entries(self._source_trades())
         if df.empty:
             self.summary_var.set("No trades loaded")
             return
@@ -295,13 +295,20 @@ class TradeReviewApp(tk.Tk):
         df = self._source_trades()
         if self.instrument_var.get() != "All":
             df = df[df.Root == self.instrument_var.get()]
+        entries = aggregate_trade_entries(df)
         if self.outcome_var.get() != "All":
-            df = df[df.Outcome == self.outcome_var.get()]
+            outcome = self.outcome_var.get()
+            entries = entries[
+                (entries.PL > 0) if outcome == "Win" else
+                (entries.PL < 0) if outcome == "Loss" else
+                entries.PL.eq(0)
+            ]
         rf = self.review_filter_var.get()
         if rf == "Unreviewed":
-            df = df[df.process_grade.eq("Unreviewed")]
+            entries = entries[entries.process_grade.eq("Unreviewed")]
         elif rf == "Reviewed":
-            df = df[~df.process_grade.eq("Unreviewed")]
+            entries = entries[~entries.process_grade.eq("Unreviewed")]
+        df = df[df.PositionId.isin(entries.PositionId)]
         self.view_df = df.copy()
         self.populate_tree()
 

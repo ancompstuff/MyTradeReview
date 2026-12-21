@@ -49,6 +49,14 @@ identities and should be reviewed again.
 
 Single-click a row to select/review it. Double-click a row to open its chart.
 
+For all-operations imports, one entry order is one trade even when it closes in
+several contract legs. The table retains individual legs, while trade counts,
+win rate, profit factor, averages and day-chart labels use the combined P/L of
+each entry. Holding time ends at the last exit; the gap is measured from the
+preceding entry's last exit. Basic exports count each row as a trade because they
+do not provide entry-order identities. Outcome and review filters apply to the
+whole entry and retain all its legs; day charts respect those filters.
+
 ### Trade chart
 
 Each chart is designed for a roughly 12 x 9 monitor window and shows:
